@@ -1,4 +1,3 @@
-@tool
 class_name ToolBox
 extends RefCounted
 
@@ -17,8 +16,16 @@ const SCAN_DELAY_MSEC: int = 100
 
 ## 是否有待执行的定时扫描
 static var _scan_pending: bool = false
+
+## 待重新导入的单个文件路径（用于 .glsl 这类导入型资源）
+static var _pending_reimport_paths: Array[String] = []
+
+## 是否已调度重导 flush
+static var _reimport_flush_scheduled: bool = false
+
 ## 控制字符检测正则（懒加载缓存）
 static var _control_char_regex: RegEx = null
+
 ## 工具名合法性校验正则（懒加载缓存）
 static var _tool_name_regex: RegEx = null
 
@@ -30,9 +37,17 @@ static func get_plugin_settings() -> PluginSettingsConfig:
 	var plugin_settings: PluginSettingsConfig
 	
 	if ResourceLoader.exists(PluginPaths.SETTINGS_PATH):
-		# 使用 CACHE_MODE_IGNORE 确保读取最新设置
-		plugin_settings = ResourceLoader.load(PluginPaths.SETTINGS_PATH, "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE)
+		# 使用默认缓存模式（CACHE_MODE_REUSE），让插件与编辑器共用同一实例。
+		# 不可用 CACHE_MODE_IGNORE：那会每次返回一份独立于编辑器的实例（且不进入 ResourceCache），
+		# 对它修改并写盘后，编辑器 Inspector 中已绑定的实例不会同步更新，
+		# 表现为「保存设置后必须重启编辑器才能看到最新值」。
+		plugin_settings = ResourceLoader.load(PluginPaths.SETTINGS_PATH)
 	else:
+		# 在创建配置文件前，需要检查存放配置文件的文件夹是否存在
+		# 如果不存在则先创建文件夹，否则会报错
+		if not DirAccess.dir_exists_absolute(PluginPaths.CONFIGS_DIR):
+			DirAccess.make_dir_recursive_absolute(PluginPaths.CONFIGS_DIR)
+		
 		plugin_settings = PluginSettingsConfig.new()
 		var err: Error = ResourceSaver.save(plugin_settings, PluginPaths.SETTINGS_PATH)
 		if err == OK:
@@ -79,6 +94,57 @@ static func update_editor_filesystem(p_path: String) -> void:
 			editor_filesystem.update_file(p_path)
 
 
+## 外部工具写盘后，同步内存中的脚本资源与已打开的编辑器 buffer。
+## EditorFileSystem.update_file() 只刷新文件系统元数据，不会重载脚本资源，
+## 也不会刷新 buffer；不补这一步，读回（load() 缓存）与编辑器显示都是旧内容。
+static func sync_open_scripts_after_disk_write(p_path: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	
+	# 先把磁盘最新内容读出来
+	var disk_text: String = ""
+	var file: FileAccess = FileAccess.open(p_path, FileAccess.READ)
+	if file != null:
+		disk_text = file.get_as_text()
+		file.close()
+	if disk_text.is_empty():
+		return
+	
+	# 正在脚本编辑器中打开的脚本：set_source_code + reload（与引擎自身的外部重载流程一致）
+	for script: Script in EditorInterface.get_script_editor().get_open_scripts():
+		if script.resource_path != p_path:
+			continue
+		script.set_source_code(disk_text)
+		script.reload()
+	
+	# 关闭标签后仍留在 ResourceCache 里的脚本实例：用 CACHE_MODE_REPLACE 替换缓存项，
+	# 否则之后任何 load() 都会一直返回旧对象
+	ResourceLoader.load(p_path, "", ResourceLoader.CACHE_MODE_REPLACE)
+
+
+## 外部工具写盘后，同步内存中已加载的 Shader 资源实例。
+## 与脚本不同：Shader 被 Inspector / 材质直接引用，必须用 CACHE_MODE_REUSE 取
+## 共享实例并原地改 code —— 换新实例会让已绑定的材质看到旧代码
+## （见本文件顶部 load 缓存模式注释）。
+## Shader Editor 的 CodeEdit buffer 与 shader.get_code() 实时同步，
+## 原地改 code 后编辑器显示会跟着更新。
+static func sync_shader_after_disk_write(p_path: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	
+	var file: FileAccess = FileAccess.open(p_path, FileAccess.READ)
+	if file == null:
+		return
+	var disk_code: String = file.get_as_text()
+	file.close()
+	if disk_code.is_empty():
+		return
+	
+	var cached: Resource = ResourceLoader.load(p_path, "", ResourceLoader.CACHE_MODE_REUSE)
+	if cached is Shader:
+		cached.set_code(disk_code)
+
+
 ## 触发编辑器文件系统的完全扫描（延迟+节流，防崩溃）
 static func refresh_editor_filesystem() -> void:
 	if not Engine.is_editor_hint():
@@ -91,6 +157,28 @@ static func refresh_editor_filesystem() -> void:
 	
 	_scan_pending = true
 	_schedule_deferred_scan()
+
+
+## 对单个「导入型资源」（如 .glsl → RDShaderFile）触发重新导入。
+## update_file() 只登记文件信息、不导入；源文件被外部修改后必须 reimport_files()
+## 才会重新生成 .godot/imported/ 下的产物，否则运行时会一直用旧产物。
+## reimport_files() 会阻塞到导入完成，故延迟到当前帧末执行，并合并多次请求。
+## 注意：新建文件此时尚未登记进文件系统树，必须先用 update_file() 做一次增量登记，
+## 否则 reimport_files() 会报 "Can't find file ... during file reimport." 并静默跳过。
+## [param p_path]: 要重新导入的源文件路径（如 res://xxx.glsl）
+static func reimport_editor_file(p_path: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	
+	# 先登记（新建文件必需；已存在文件只是刷新 modified_time，无副作用）
+	update_editor_filesystem(p_path)
+	
+	if not _pending_reimport_paths.has(p_path):
+		_pending_reimport_paths.append(p_path)
+	if _reimport_flush_scheduled:
+		return
+	_reimport_flush_scheduled = true
+	Engine.get_main_loop().process_frame.connect(_flush_deferred_reimports, ConnectFlags.CONNECT_ONE_SHOT)
 
 
 ## 安全序列化 JSON：将 JSON.stringify 输出中未被转义的控制字符（0x00-0x1F）
@@ -147,7 +235,7 @@ static func is_valid_tool_name(p_name: String) -> bool:
 
 ## 清洗、过滤工具调用，并将被服务端误判的纯文本"抢救"回消息内容中
 ## [param p_msg]: 待清洗的助手消息（会被原地修改）
-## [param p_valid_tools]: 可选的合法工具表；为空时使用 Main-Agent 核心工具集校验
+## [param p_valid_tools]: 可选的合法工具表；为空时使用 Main Agent 核心工具集校验
 static func salvage_and_clean_tool_calls(p_msg: ChatMessage, p_valid_tools: Dictionary = {}) -> void:
 	# 防御：确保 ToolRegistry 已初始化
 	if ToolRegistry.main_agent_tools.is_empty():
@@ -170,8 +258,8 @@ static func salvage_and_clean_tool_calls(p_msg: ChatMessage, p_valid_tools: Dict
 		var clean_name: String = String(extract_result.clean_name)
 		
 		# Step 2: 判断工具合法性
-		#   子Agent路径 → 使用自己的 _sub_agent_tools 字典精确校验
-		#   主Agent路径 → 使用核心工具集校验
+		#   Skill Agent 路径 → 使用自己的 _skill_agent_tools 字典精确校验
+		#   Main Agent 路径 → 使用核心工具集校验
 		var is_valid: bool = false
 		if not clean_name.is_empty():
 			if not p_valid_tools.is_empty():
@@ -281,6 +369,30 @@ static func _perform_scan() -> void:
 	AIChatLogger.debug("[ToolBox] Performing deferred filesystem scan...")
 	editor_filesystem.scan()
 	_scan_pending = false
+
+
+# 内部：执行待处理的重导请求（文件系统繁忙时回退到节流全量扫描）
+static func _flush_deferred_reimports() -> void:
+	_reimport_flush_scheduled = false
+	if _pending_reimport_paths.is_empty():
+		return
+	
+	var paths: PackedStringArray = PackedStringArray(_pending_reimport_paths)
+	_pending_reimport_paths.clear()
+	
+	if not Engine.is_editor_hint():
+		return
+	
+	var editor_filesystem: EditorFileSystem = EditorInterface.get_resource_filesystem()
+	if editor_filesystem == null:
+		return
+	
+	if editor_filesystem.is_scanning() or editor_filesystem.is_importing():
+		# 繁忙时不做单文件重导，交给带重试的节流扫描兜底
+		refresh_editor_filesystem()
+		return
+	
+	editor_filesystem.reimport_files(paths)
 
 
 # 获取Shader编辑器的标签节点

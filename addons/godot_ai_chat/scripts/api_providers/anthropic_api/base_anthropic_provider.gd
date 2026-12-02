@@ -1,4 +1,3 @@
-@tool
 class_name BaseAnthropicProvider
 extends BaseLLMProvider
 
@@ -14,6 +13,13 @@ extends BaseLLMProvider
 const USE_SYSTEM_CACHE_CONTROL := true
 ## 同理，部分网关不接受 tools 内的 cache_control
 const USE_TOOLS_CACHE_CONTROL := true
+
+## 工具结果内联图片：官方 Messages API 允许 tool_result.content 为内容块数组，
+## 可直接内嵌 image 块，无需另拆一条 User 消息。
+## 不支持该结构的兼容网关覆写 supports_inline_tool_images() 关闭即可回退旧行为。
+const SUPPORTS_INLINE_TOOL_IMAGES := true
+## Anthropic 接受的内嵌图片 MIME 类型白名单（其它类型会整条请求 400）
+const SUPPORTED_IMAGE_MEDIA_TYPES: Array[String] = ["image/jpeg", "image/png", "image/gif", "image/webp"]
 
 
 # --- Private Vars ---
@@ -33,10 +39,16 @@ func get_stream_parser_type() -> StreamParserType:
 	return StreamParserType.SSE
 
 
+## [可覆写] 是否把工具产出的图片内联到 tool_result 中
+func supports_inline_tool_images() -> bool:
+	return SUPPORTS_INLINE_TOOL_IMAGES
+
+
 ## [子类覆写] 构建请求体 (Body)
 func build_request_body_impl(p_model_name: String, p_messages: Array[ChatMessage], p_temperature: float, p_stream: bool, p_tool_definitions: Array = []) -> Dictionary:
-	# kimi-k2.6 模型只接受固定温度值 1，强制覆盖用户设置
-	var final_temperature: float = 1.0 if p_model_name == "kimi-k2.6" else p_temperature
+	# 从 kimi-k2.6 模型开始只接受固定温度值 1，强制覆盖用户设置
+	var is_fixed_temperature_model: bool = p_model_name in ["kimi-k2.6", "kimi-k2.7-code", "kimi-k3", "kimi-k3.1"]
+	var final_temperature: float = 1.0 if is_fixed_temperature_model else p_temperature
 	
 	var system_prompt: String = ""
 	var api_messages: Array[Dictionary] = []
@@ -79,10 +91,20 @@ func build_request_body_impl(p_model_name: String, p_messages: Array[ChatMessage
 		for raw_tool: Variant in p_tool_definitions:
 			if not raw_tool is Dictionary:
 				continue
-			var tool: Dictionary = _convert_tool_definition(raw_tool)
+			
+			# 深拷贝，避免改动调用方传入的工具定义。
+			var tool: Dictionary = _convert_tool_definition(raw_tool).duplicate(true)
 			if USE_TOOLS_CACHE_CONTROL:
-				tool["cache_control"] = {"type": "ephemeral"}
+				# 只在最后一个工具上设置缓存断点；Anthropic 会缓存此前的工具定义。
+				# 清掉已有的顶层标记，避免多个断点叠加。
+				tool.erase("cache_control")
 			anthropic_tools.append(tool)
+		
+		if USE_TOOLS_CACHE_CONTROL and not anthropic_tools.is_empty():
+			var last_tool: Dictionary = anthropic_tools.back()
+			last_tool["cache_control"] = {"type": "ephemeral"}
+			anthropic_tools[anthropic_tools.size() - 1] = last_tool
+		
 		body["tools"] = anthropic_tools
 	
 	return body
@@ -371,13 +393,62 @@ func _convert_message_to_anthropic(p_msg: ChatMessage) -> Dictionary:
 	
 	if role == ChatMessage.ROLE_TOOL:
 		role = "user"
-		content = [{ "type": "tool_result", "tool_use_id": p_msg.tool_call_id, "content": p_msg.content }]
+		content = [{ "type": "tool_result", "tool_use_id": p_msg.tool_call_id, "content": _build_tool_result_content(p_msg) }]
 	elif role == ChatMessage.ROLE_USER:
 		content = _build_user_content(p_msg)
 	elif role == ChatMessage.ROLE_ASSISTANT:
 		content = _build_assistant_content(p_msg)
 	
 	return { "role": role, "content": content }
+
+
+# 构造 tool_result 的 content 字段：工具文本 + 可选图片块
+#
+# Anthropic 的 tool_result.content 既可以是字符串，也可以是内容块数组；
+# 图片以 base64 image 块内嵌在工具结果里，模型在同一位置即可看到工具产出，
+# 不必再插入一条 "Image content from tool(s)..." 的 User 消息。
+# 无图时保持纯字符串形式，最大化兼容第三方网关。
+# [param p_msg]: role=tool 的消息
+# [return]: String（无图）或 Array（含 image 块）
+func _build_tool_result_content(p_msg: ChatMessage) -> Variant:
+	var image_blocks: Array = []
+	
+	for img: Dictionary in p_msg.images:
+		var raw_data: Variant = img.get("data")
+		if not raw_data is PackedByteArray:
+			continue
+		
+		var image_data: PackedByteArray = raw_data
+		if image_data.is_empty():
+			continue
+		
+		var media_type: String = String(img.get("mime", "image/png"))
+		# 常见非标准写法归一化，避免因 MIME 拼写差异被整条丢弃
+		if media_type == "image/jpg":
+			media_type = "image/jpeg"
+		if not (media_type in SUPPORTED_IMAGE_MEDIA_TYPES):
+			AIChatLogger.warn("[BaseAnthropicProvider] Unsupported tool result image mime '%s', skipped." % media_type)
+			continue
+		
+		image_blocks.append({
+			"type": "image",
+			"source": {
+				"type": "base64",
+				"media_type": media_type,
+				"data": Marshalls.raw_to_base64(image_data)
+			}
+		})
+	
+	# 无可用图片：沿用旧的纯字符串形式
+	if image_blocks.is_empty():
+		# 空结果兜底：Anthropic 不接受空的 tool_result content
+		return p_msg.content if not p_msg.content.is_empty() else "SUCCESS"
+	
+	var blocks: Array = []
+	if not p_msg.content.is_empty():
+		blocks.append({ "type": "text", "text": p_msg.content })
+	blocks.append_array(image_blocks)
+	return blocks
 
 
 func _build_user_content(p_msg: ChatMessage) -> Variant:

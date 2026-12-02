@@ -1,15 +1,14 @@
 [gd_scene format=3 uid="uid://u2oo4ymv2b8y"]
 
 [ext_resource type="Script" uid="uid://d4e8053oahxl0" path="res://addons/godot_ai_chat/scripts/ui/chat_ui.gd" id="1_ktmbx"]
-[ext_resource type="Theme" uid="uid://bm6f43fgr7jjd" path="res://addons/godot_ai_chat/assets/big_yellow_scrollbar_theme.tres" id="2_p4tj1"]
+[ext_resource type="Theme" uid="uid://bm6f43fgr7jjd" path="res://addons/godot_ai_chat/theme/big_yellow_scrollbar_theme.tres" id="2_p4tj1"]
 [ext_resource type="PackedScene" uid="uid://yhavhbc6hmeu" path="res://addons/godot_ai_chat/scene/settings_panel.tscn" id="2_ufwtx"]
-[ext_resource type="Texture2D" uid="uid://boc6f5o8bklo2" path="res://addons/godot_ai_chat/assets/icons/streamline-ultimate-color--filter-text.svg" id="3_i3tmh"]
-[ext_resource type="Texture2D" uid="uid://vwlbuhvfugwf" path="res://addons/godot_ai_chat/assets/icons/material-icon-theme--folder-markdown.svg" id="4_qoxj2"]
-[ext_resource type="Script" uid="uid://cb53othg76m5n" path="res://addons/godot_ai_chat/scripts/others/user_input.gd" id="5_p6hp2"]
-[ext_resource type="Texture2D" uid="uid://csp5ftvyxqlra" path="res://addons/godot_ai_chat/assets/icons/document.svg" id="6_ju5xs"]
-[ext_resource type="Texture2D" uid="uid://dh54j33ru0odc" path="res://addons/godot_ai_chat/assets/icons/streamline-sharp-color--cloud-wifi-flat.svg" id="7_grk0l"]
-[ext_resource type="Texture2D" uid="uid://54q6istmwjt" path="res://addons/godot_ai_chat/assets/icons/tool-screwdriver-svgrepo-com.svg" id="7_qjs14"]
-[ext_resource type="Texture2D" uid="uid://brk43jkprsfdw" path="res://addons/godot_ai_chat/assets/icons/streamline-sharp-color--mail-send-email-message-flat.svg" id="9_ulynj"]
+[ext_resource type="Texture2D" uid="uid://bvsky8ew05vyr" path="res://addons/godot_ai_chat/theme/icons/fluent-color--star-16.svg" id="3_qjs14"]
+[ext_resource type="Texture2D" uid="uid://ctcgbe366u6oa" path="res://addons/godot_ai_chat/theme/icons/fluent-color--arrow-sync-16.svg" id="4_qjs14"]
+[ext_resource type="Script" uid="uid://cb53othg76m5n" path="res://addons/godot_ai_chat/scripts/input/user_input.gd" id="5_p6hp2"]
+[ext_resource type="Texture2D" uid="uid://cxr8jpe8u76vo" path="res://addons/godot_ai_chat/theme/icons/fluent-color--document-folder-16.svg" id="6_ju5xs"]
+[ext_resource type="Texture2D" uid="uid://b2v1dwuw2cpcq" path="res://addons/godot_ai_chat/theme/icons/fluent-color--document-text-16.svg" id="7_kapd4"]
+[ext_resource type="Texture2D" uid="uid://47fmo36lk5ra" path="res://addons/godot_ai_chat/theme/icons/fluent-color--send-16.svg" id="8_rni1e"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_40n6l"]
 bg_color = Color(0.14921169, 0.17173423, 0.20833331, 1)
@@ -77,7 +76,6 @@ theme_override_constants/separation = 4
 [node name="StatusLabel" type="Label" parent="TabContainer/Chat/VBoxContainer" unique_id=2121040211]
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBoxFlat_a7m7s")
-text = "Ready"
 label_settings = SubResource("LabelSettings_2kdn8")
 vertical_alignment = 1
 text_overrun_behavior = 1
@@ -85,7 +83,6 @@ text_overrun_behavior = 1
 [node name="WorkspaceLabel" type="Label" parent="TabContainer/Chat/VBoxContainer" unique_id=891807978]
 layout_mode = 2
 theme_override_styles/normal = SubResource("StyleBoxFlat_5m1uj")
-text = "Current Workspace: res://addons/godot_ai_chat"
 label_settings = SubResource("LabelSettings_ju5xs")
 vertical_alignment = 1
 text_overrun_behavior = 1
@@ -167,14 +164,14 @@ size_flags_horizontal = 3
 placeholder_text = "Filter Model Name"
 clear_button_enabled = true
 caret_blink = true
-right_icon = ExtResource("3_i3tmh")
+right_icon = ExtResource("3_qjs14")
 
 [node name="ReconnectButton" type="Button" parent="TabContainer/Chat/VBoxContainer/NetworkContainer" unique_id=903059472]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_hover_color = Color(0.34901962, 0.9490196, 0.4117647, 1)
 text = "Reconnection"
-icon = ExtResource("7_grk0l")
+icon = ExtResource("4_qjs14")
 text_overrun_behavior = 1
 expand_icon = true
 
@@ -209,17 +206,7 @@ size_flags_horizontal = 3
 tooltip_text = "Export Current Session to Markdown"
 theme_override_colors/font_hover_color = Color(0.34901962, 0.9490196, 0.4117647, 1)
 text = "Markdown"
-icon = ExtResource("4_qoxj2")
-text_overrun_behavior = 1
-expand_icon = true
-
-[node name="ToolSelectorButton" type="MenuButton" parent="TabContainer/Chat/VBoxContainer/HBoxContainer" unique_id=208769348]
-visible = false
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_hover_color = Color(0.34901962, 0.9490196, 0.4117647, 1)
-text = "Tools"
-icon = ExtResource("7_qjs14")
+icon = ExtResource("7_kapd4")
 text_overrun_behavior = 1
 expand_icon = true
 
@@ -228,7 +215,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_hover_color = Color(0.3490821, 0.9490196, 0.412919, 1)
 text = "Send"
-icon = ExtResource("9_ulynj")
+icon = ExtResource("8_rni1e")
 text_overrun_behavior = 2
 expand_icon = true
 
@@ -246,15 +233,6 @@ vertical_alignment = 1
 [node name="CurrentTokenUsage" type="Label" parent="TabContainer/Chat/VBoxContainer/InfoContainer" unique_id=430120038]
 layout_mode = 2
 size_flags_horizontal = 3
-tooltip_text = "Current Request:
- - Prompt: 0
- - Completion: 0
- - Total: 0
-
-Session Total:
- - Prompt: 0
- - Completion: 0
- - Total: 0"
 mouse_filter = 0
 text = "Total Tokens: 0"
 label_settings = SubResource("LabelSettings_yewlv")
@@ -279,21 +257,13 @@ layout_mode = 2
 [node name="FileDialog" type="FileDialog" parent="." unique_id=1325562377]
 oversampling_override = 1.0
 title = "Open a Directory"
-size = Vector2i(1600, 1400)
-min_size = Vector2i(1600, 1400)
-file_mode = 2
-display_mode = 1
-
-[node name="WorkspaceFileDialog" type="FileDialog" parent="." unique_id=1662165699]
-title = "Open a Directory"
-size = Vector2i(1600, 1400)
-min_size = Vector2i(1200, 800)
+size = Vector2i(800, 800)
+min_size = Vector2i(800, 800)
 file_mode = 2
 display_mode = 1
 
 [node name="AcceptDialog" type="AcceptDialog" parent="." unique_id=1907732757]
 initial_position = 1
-size = Vector2i(600, 400)
-min_size = Vector2i(600, 400)
-dialog_text = "Connection failed. Is the API URL correct and the server running?"
+size = Vector2i(800, 400)
+min_size = Vector2i(800, 400)
 dialog_autowrap = true

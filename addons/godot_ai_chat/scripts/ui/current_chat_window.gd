@@ -1,46 +1,50 @@
 @tool
-class_name CurrentChatWindow
 extends Node
 
-## 当前聊天窗口逻辑控制器
-##
-## 作为纯视图层，订阅 ChatMessageHistory 的数据变更信号进行渲染，
-## 并负责流式渲染、可视性剔除与自动滚动。
-##
-## 职责边界：
-## 1. 数据的增删一律由 ChatMessageHistory 负责，本类不得直接改写其内容；
-## 2. 协议解析由 Provider 负责，本类只消费协议无关的 LLMStreamDelta；
-## 3. 数据落地由 StreamMessageAssembler 负责，本类只驱动 UI 动画。
+# 当前聊天窗口逻辑控制器
+#
+# 作为纯视图层，订阅 ChatMessageHistory 的数据变更信号进行渲染，
+# 并负责流式渲染、可视性剔除与自动滚动。
+#
+# 职责边界：
+# 1. 数据的增删一律由 ChatMessageHistory 负责，本类不得直接改写其内容；
+# 2. 协议解析由 Provider 负责，本类只消费协议无关的 LLMStreamDelta；
+# 3. 数据落地由 StreamMessageAssembler 负责，本类只驱动 UI 动画。
 
 
 # --- Signals ---
 
-## 当 Token 使用量更新时发出
+# 当 Token 使用量更新时发出
 signal token_usage_updated(usage: Dictionary)
 
 
 # --- Constants ---
 
+const ChatMessageBlock = preload("res://addons/godot_ai_chat/scripts/ui/chat_message_block.gd")
+const StreamMessageAssembler := preload("res://addons/godot_ai_chat/scripts/core/stream_message_assembler.gd")
+
 const CULLING_INTERVAL: float = 0.2 # 每秒检测5次，足够平滑且低耗
-## 消息块场景
+# 消息块场景
 const CHAT_MESSAGE_BLOCK_SCENE: PackedScene = preload(PluginPaths.CHAT_MESSAGE_BLOCK_SCENE)
-## [自动滚动] 距底部多少像素以内视为"在底部"
-const BOTTOM_THRESHOLD: float = 50.0
-## 可视性剔除缓冲区（像素）：上下各预留，确保快速滚动时不会看到空白
+# [自动滚动] 距底部多少像素以内视为"在底部"
+# [不要调大] 该容差直接决定"用户滚走一格滚轮后会不会被拽回去"：
+# 容差过大时，用户只滚一格仍被判为在底部，下一次内容增长就会被重新拉到底。
+const BOTTOM_THRESHOLD: float = 16.0
+# 可视性剔除缓冲区（像素）：上下各预留，确保快速滚动时不会看到空白
 const CULLING_BUFFER: float = 400.0
-## 剔除调试输出的可见块数量阈值（低于该值不打印，避免刷屏）
+# 剔除调试输出的可见块数量阈值（低于该值不打印，避免刷屏）
 const CULLING_DEBUG_THRESHOLD: int = 16
 
 
 # --- Public Vars ---
 
-## 消息列表容器引用
+# 消息列表容器引用
 var chat_list_container: VBoxContainer
-## 滚动容器引用
+# 滚动容器引用
 var chat_scroll_container: ScrollContainer
-## 当前加载的聊天历史资源（唯一数据源）
+# 当前加载的聊天历史资源（唯一数据源）
 var chat_history: ChatMessageHistory
-## 当前使用的模型名称（用于助手消息标题展示）
+# 当前使用的模型名称（用于助手消息标题展示）
 var current_model_name: String = ""
 
 
@@ -80,7 +84,7 @@ func _process(delta: float) -> void:
 
 # --- Public Functions ---
 
-## 加载聊天历史资源并刷新显示
+# 加载聊天历史资源并刷新显示
 func load_session_history_resource(p_session_history: ChatMessageHistory) -> void:
 	_unbind_history()
 	
@@ -95,7 +99,7 @@ func load_session_history_resource(p_session_history: ChatMessageHistory) -> voi
 	refresh_display()
 
 
-## 清空当前会话视图（仅断开数据绑定并清空 UI，不删除数据）
+# 清空当前会话视图（仅断开数据绑定并清空 UI，不删除数据）
 func clear_session() -> void:
 	_unbind_history()
 	
@@ -106,19 +110,19 @@ func clear_session() -> void:
 		child.queue_free()
 
 
-## 追加用户消息到历史（渲染由数据信号驱动）
+# 追加用户消息到历史（渲染由数据信号驱动）
 func append_user_message(p_text: String, p_images: Array = []) -> void:
 	chat_history.add_user_message(p_text, p_images)
 
 
-## 追加错误消息到 UI（不入库）
+# 追加错误消息到 UI（不入库）
 func append_error_message(p_text: String) -> void:
 	var block: ChatMessageBlock = _create_block()
 	block.set_error(p_text)
 	_scroll_to_bottom()
 
 
-## 追加工具消息到历史（渲染由数据信号驱动）
+# 追加工具消息到历史（渲染由数据信号驱动）
 func append_tool_message(p_tool_name: String, p_result_text: String, p_tool_call_id: String, p_image_data: PackedByteArray = PackedByteArray(), p_image_mime: String = "") -> void:
 	var msg: ChatMessage = ChatMessage.new(ChatMessage.ROLE_TOOL, p_result_text, p_tool_name)
 	msg.tool_call_id = p_tool_call_id
@@ -129,38 +133,45 @@ func append_tool_message(p_tool_name: String, p_result_text: String, p_tool_call
 	chat_history.add_message(msg)
 
 
-## 处理单个流式数据块
-## [param p_raw_chunk]: 原始数据块
-## [param p_provider]: LLM 提供者实例，用于把数据块翻译为协议无关增量
-func handle_stream_chunk(p_raw_chunk: Dictionary, p_provider: BaseLLMProvider) -> void:
+# 处理单个协议无关流式增量
+# [param p_delta]: 已由 StreamRequest 主线程入口通过 Provider 解析出的增量
+func handle_stream_delta(p_delta: LLMStreamDelta) -> void:
+	if p_delta == null:
+		return
+	
 	# 1. 确保存在正在渲染的流式块（全量重绘可能已释放旧块）
 	_ensure_streaming_block()
 	
-	# 2. 协议 → 增量（Provider 侧，不接触数据层）
-	var delta: LLMStreamDelta = p_provider.parse_stream_chunk(p_raw_chunk)
+	# 2. 增量 → 数据（装配器侧）
+	_assembler.apply(p_delta)
 	
-	# 3. 增量 → 数据（装配器侧）
-	_assembler.apply(delta)
+	# 3. 增量 → UI 动画
+	if not p_delta.content_delta.is_empty():
+		_streaming_block.append_chunk(p_delta.content_delta)
 	
-	# 4. 增量 → UI 动画
-	if not delta.content_delta.is_empty():
-		_streaming_block.append_chunk(delta.content_delta)
+	if not p_delta.reasoning_delta.is_empty():
+		_streaming_block.append_reasoning(p_delta.reasoning_delta)
 	
-	if not delta.reasoning_delta.is_empty():
-		_streaming_block.append_reasoning(delta.reasoning_delta)
+	# 4. 工具调用视觉反馈
+	if not p_delta.tool_call_deltas.is_empty():
+		var streaming_msg: ChatMessage = _assembler.get_message()
+		if streaming_msg != null:
+			for tc: Dictionary in streaming_msg.tool_calls:
+				_streaming_block.show_tool_call(tc)
 	
-	# 5. 工具调用视觉反馈
-	var streaming_msg: ChatMessage = _assembler.get_message()
-	if streaming_msg != null and not streaming_msg.tool_calls.is_empty():
-		for tc: Dictionary in streaming_msg.tool_calls:
-			_streaming_block.show_tool_call(tc)
-	
-	# 6. Token 统计
-	if not delta.usage.is_empty():
-		update_token_usage(delta.usage)
+	# 5. Token 统计
+	if not p_delta.usage.is_empty():
+		update_token_usage(p_delta.usage)
 
 
-## 结束流式接收：刷出缓冲并将流式消息入库
+# 处理单个原始流式数据块（向后兼容包装）
+func handle_stream_chunk(p_raw_chunk: Dictionary, p_provider: BaseLLMProvider) -> void:
+	if p_provider == null:
+		return
+	handle_stream_delta(p_provider.parse_stream_chunk(p_raw_chunk))
+
+
+# 结束流式接收：刷出缓冲并将流式消息入库
 func flush_stream_buffer() -> void:
 	var has_live_block: bool = is_instance_valid(_streaming_block)
 	
@@ -188,8 +199,8 @@ func flush_stream_buffer() -> void:
 	_streaming_block = null
 
 
-## 丢弃正在接收中的流式消息
-## 既不落库，也不保留 UI 块。数据层面的回滚由 ChatMessageHistory.rollback_incomplete_turn() 负责。
+# 丢弃正在接收中的流式消息（用于用户主动点击 Stop）
+# 既不落库，也不保留 UI 块。数据层面的回滚由 ChatMessageHistory.rollback_incomplete_turn() 负责。
 func discard_streaming_message() -> void:
 	_assembler.begin()
 	
@@ -200,8 +211,25 @@ func discard_streaming_message() -> void:
 	_stream_rendered_ids.clear()
 
 
-## 全量重绘消息列表
-## 供外部在「流式数据被修正」或「数据层发生回滚」后调用；重绘期间重复调用会被合并。
+# 剥离正在接收中的流式消息（用于请求超时或网络异常中断）
+# 保留 UI 上已渲染出的半截内容供用户查看（若完全为空则移除空块），但清空装配器、绝不写入 ChatMessageHistory，
+# 避免半截残缺回复被持久化到存档并在下一轮请求中作为正式回答回传给 API。
+func detach_streaming_message() -> void:
+	var has_partial_content: bool = _assembler.has_content()
+	_assembler.begin()
+	
+	if is_instance_valid(_streaming_block):
+		if has_partial_content:
+			_streaming_block.finish_stream()
+		else:
+			_streaming_block.queue_free()
+	
+	_streaming_block = null
+	_stream_rendered_ids.clear()
+
+
+# 全量重绘消息列表
+# 供外部在「流式数据被修正」或「数据层发生回滚」后调用；重绘期间重复调用会被合并。
 func refresh_display() -> void:
 	if _is_loading:
 		_refresh_pending = true
@@ -238,7 +266,7 @@ func refresh_display() -> void:
 		refresh_display()
 
 
-## 更新 Token 使用量并发出信号
+# 更新 Token 使用量并发出信号
 func update_token_usage(p_usage: Dictionary) -> void:
 	if not p_usage.is_empty():
 		token_usage_updated.emit(p_usage)
@@ -263,8 +291,21 @@ func _on_history_message_added(p_msg: ChatMessage) -> void:
 		_stream_rendered_ids.erase(msg_id)
 		return
 	
+	# 全量分帧重绘进行中时，禁止单条消息插队渲染：
+	# refresh_display() 会遍历 chat_history.messages，此时新消息本来就会被渲染到，
+	# 这里若再渲染一次，会造成同一条消息在 UI 中出现两次且顺序错乱。
+	# 置位 _refresh_pending 交由当前重绘收尾时统一补刷。
+	if _is_loading:
+		_refresh_pending = true
+		return
+	
 	_render_message(p_msg)
-	_scroll_to_bottom()
+	# 用户自己发出的消息必须让他看到；其余来源（工具结果、助手回复等）
+	# 只在用户本就停在底部时才跟随，避免打断向上翻阅历史
+	if p_msg.role == ChatMessage.ROLE_USER:
+		_scroll_to_bottom()
+	else:
+		_follow_to_bottom_if_enabled()
 
 
 # 渲染单条消息为 UI block
@@ -371,16 +412,49 @@ func _ensure_streaming_block() -> void:
 		for tc: Dictionary in partial.tool_calls:
 			_streaming_block.show_tool_call(tc)
 	
-	_scroll_to_bottom()
+	_follow_to_bottom_if_enabled()
 
 
-# 滚动到列表底部
+# 强制滚动到列表底部
+# [使用场景] 仅限"必须让用户看到最新内容"的场合：加载/重绘会话、用户自己发出消息、
+# 错误提示。常规消息渲染必须走 _follow_to_bottom_if_enabled()，
+# 否则会夺走用户正在查看的历史位置。
 func _scroll_to_bottom() -> void:
 	_auto_scroll_enabled = true
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if chat_scroll_container.get_v_scroll_bar():
-		chat_scroll_container.scroll_vertical = chat_scroll_container.get_v_scroll_bar().max_value
+	_apply_auto_scroll()
+
+
+# 仅在用户本就处于底部时才跟随到底部
+# [为什么 await 之后再判一次] 等待布局的这两帧里用户可能已经滚走，
+# 必须以那一刻的意图为准，否则会把用户刚滚出的位置拽回去。
+func _follow_to_bottom_if_enabled() -> void:
+	if not _auto_scroll_enabled:
+		return
+	
+	await get_tree().process_frame
+	await get_tree().process_frame
+	
+	if not _auto_scroll_enabled:
+		return
+	
+	_apply_auto_scroll()
+
+
+# 判断给定滚动值是否已贴近底部
+# [容差用途] 布局更新与滚动值更新存在一帧错位，严格要求等于底部会导致判定抖动。
+# 内容不足一屏时恒为 true，避免用户"无法停在非底部"。
+func _is_near_bottom(p_value: float) -> bool:
+	if not is_instance_valid(chat_scroll_container):
+		return true
+	
+	var sb: ScrollBar = chat_scroll_container.get_v_scroll_bar()
+	if sb == null:
+		return true
+	
+	var max_scroll: float = sb.max_value - sb.page
+	return p_value >= max_scroll - BOTTOM_THRESHOLD
 
 
 # 即时滚动到底部（layout 更新后执行）
@@ -422,16 +496,9 @@ func _on_scroll_bar_changed() -> void:
 	_is_auto_scrolling = false
 
 
-# ScrollBar 值变化时触发（用户手动滚动），更新自动滚动状态
+# ScrollBar 值变化时触发（用户手动滚动），更新自动跟随的意图
 func _on_scroll_value_changed(p_value: float) -> void:
 	if _is_auto_scrolling:
 		return  # 程序触发的，忽略
-	if not is_instance_valid(chat_scroll_container):
-		return
-	var sb: ScrollBar = chat_scroll_container.get_v_scroll_bar()
-	if sb and sb.max_value > 0:
-		var max_scroll: float = sb.max_value - sb.page
-		if p_value >= max_scroll - BOTTOM_THRESHOLD:
-			_auto_scroll_enabled = true
-		else:
-			_auto_scroll_enabled = false
+	
+	_auto_scroll_enabled = _is_near_bottom(p_value)
