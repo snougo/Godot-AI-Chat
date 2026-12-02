@@ -77,7 +77,7 @@ const SKILL_CONFIG_FILE_NAME: String = "skill_agent_config.tres"
 # --- Assets ---
 
 ## 资源目录
-const ASSETS_DIR: String = PLUGIN_DIR + "assets/"
+const ASSETS_DIR: String = PLUGIN_DIR + "theme/"
 
 ## 代码高亮主题资源路径
 const CODE_HIGHLIGHT_THEME: String = ASSETS_DIR + "code_hightlight.tres"

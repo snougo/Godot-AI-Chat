@@ -13,13 +13,18 @@ extends RefCounted
 # 匿名副本的 class_name 声明不会注册到全局类表，直接编译会出现两类假错误：
 # - 类名已注册 → "hides a global script class"；
 # - 类名未注册 → 自引用变成「标识符/类型找不到」。
-# 因此声明行一律留空（行数不变，错误行号仍准确），再把「本类名解析不到」
-# 这类派生噪声剔除；真正的重复类名由注册表显式判定并拦下。
+# 因此声明行一律留空（行数不变，错误行号仍准确），再把「本类名解析不到」这类
+# 派生噪声剔除；真正的重复类名由注册表显式判定并拦下。
+# 剔除一律按引擎原文整句做闭合匹配（见 SELF_TYPE_NOISE_SENTENCES），不做关键词散配：
+# 散配会把同一行里无关的真错误一并吞掉，错误被剔空就会把「编译不过」误判成「通过」，
+# 代码照样落盘。宁可漏剔（漏剔只会多报错误），也绝不能误剔。
 # 剔除数量会在通过消息里披露，便于判断这次检查的覆盖边界。
 #
 # 其它已知边界：
 # - 只覆盖 Error 级别，不产出 warning（unused_variable / shadowed_* 等属于编辑器诊断）；
-# - 抓不到错误详情时只回报 Error 码，绝不把「读不到详情」当成「编译通过」。
+# - 抓不到错误详情时只回报 Error 码，绝不把「读不到详情」当成「编译通过」；
+# - 动态成员访问（self.<未定义成员>）在 GDScript 里是运行时错误而非编译错误，
+#   这类问题本来就抓不到，与剔除规则无关。
 
 
 # --- Constants ---
@@ -31,18 +36,16 @@ const EditorConsoleReader := preload("res://addons/godot_ai_chat/scripts/helper/
 const KEY_CLASS: String = "class"
 const KEY_PATH: String = "path"
 
-# 「本类名在匿名副本里解析不到」的引擎措辞片段（小写比较，命中任一即视为派生噪声）
-# 4.8 实测：
+# 本类名在匿名副本里「解析不到」时引擎的原文措辞（%s 处填类名，句末带句点）
+# 4.8-beta5 实测原文，均已用探针核对（双引号，无单引号写法）：
 #   Identifier "X" not declared in the current scope.
 #   Could not find type "X" in the current scope.
-const UNRESOLVED_MARKERS: Array[String] = [
-	"not declared",
-	"not found",
-	"not defined",
-	"not exist",
-	"could not find",
-	"cannot find",
-	"unknown identifier",
+# 只能按整句闭合匹配：这类报错与「真错误」共用 not found / not declared 之类的词汇
+# （如 Function "x()" not found in base self.），按关键词散配会连带剔掉同行无关的真错误，
+# 错误被剔空就变成假通过。引擎若改动措辞，这里要同步更新——漏剔只会多报错误，不会假通过。
+const SELF_TYPE_NOISE_SENTENCES: Array[String] = [
+	"Identifier \"%s\" not declared in the current scope.",
+	"Could not find type \"%s\" in the current scope.",
 ]
 
 
@@ -83,6 +86,7 @@ static func check(p_code: String, p_target_path: String) -> Outcome:
 	
 	# 声明行被留空后，本类名在匿名副本里无法解析（真实环境中 class_name 是生效的），
 	# 这类派生噪声要剔除，否则「新类名 + 自引用」「改名 class_name」都会被误判为失败。
+	# 剔除只认引擎原文整句，命中不了的真错误会原样保留。
 	# 只在确实抓到详情时才据此判通过：读不到详情仍按失败处理，绝不假装通过。
 	var ignored_noise: int = 0
 	if not source.blind_class_name.is_empty() and not detail.is_empty():
@@ -193,55 +197,33 @@ static func _blank_line(p_code: String, p_line: int) -> String:
 
 # 剔除「抹掉 class_name 声明后，本类名无法解析」这类派生噪声，返回剩余行
 static func _drop_self_type_noise(p_detail: String, p_name: String) -> PackedStringArray:
+	var noise_sentences: Array[String] = []
+	for template: String in SELF_TYPE_NOISE_SENTENCES:
+		noise_sentences.append(template % p_name)
+	
 	var kept: PackedStringArray = PackedStringArray()
 	
 	for line: String in p_detail.split("\n"):
 		var trimmed: String = line.strip_edges()
 		if trimmed.is_empty():
 			continue
-		if _is_self_type_noise(trimmed, p_name):
+		if _is_self_type_noise(trimmed, noise_sentences):
 			continue
 		kept.append(trimmed)
 	
 	return kept
 
 
-# 判断某行错误是否只是「本类名找不到」的派生产物：
-# 必须同时满足「类名以完整词形出现」+「含解析失败的措辞」，避免类名互为词缀时误杀真错误
-static func _is_self_type_noise(p_line: String, p_name: String) -> bool:
-	if not _mentions_as_word(p_line, p_name):
-		return false
-	
-	var lowered: String = p_line.to_lower()
-	for marker: String in UNRESOLVED_MARKERS:
-		if lowered.contains(marker):
+# 判断某行错误是否只是「本类名在匿名副本里解析不到」的派生产物
+# [param p_noise_sentences]: 已代入本类名的引擎整句措辞，命中任一即视为噪声。
+# 这里只做 contains 整句比对，不再判断「类名是否以完整词形出现」——
+# 句子里已包含精确类名，词形边界问题自然不存在，宽松匹配的假通过窗口也一并关闭。
+static func _is_self_type_noise(p_line: String, p_noise_sentences: Array[String]) -> bool:
+	for sentence: String in p_noise_sentences:
+		if p_line.contains(sentence):
 			return true
 	
 	return false
-
-
-# 类名是否以完整标识符形态出现在文本里（前后不是标识符字符）
-static func _mentions_as_word(p_line: String, p_name: String) -> bool:
-	var start: int = p_line.find(p_name)
-	
-	while start != -1:
-		var end: int = start + p_name.length()
-		var before_ok: bool = start == 0 or not _is_ident_char(p_line[start - 1])
-		var after_ok: bool = end >= p_line.length() or not _is_ident_char(p_line[end])
-		if before_ok and after_ok:
-			return true
-		start = p_line.find(p_name, start + 1)
-	
-	return false
-
-
-# 是否为标识符可用字符
-static func _is_ident_char(p_ch: String) -> bool:
-	return p_ch == "_" \
-	or (p_ch >= "0" and p_ch <= "9") \
-	or (p_ch >= "a" and p_ch <= "z") \
-	or (p_ch >= "A" and p_ch <= "Z") \
-	or p_ch.unicode_at(0) > 127
 
 
 # 清理抓取到的错误文本：匿名脚本伪路径改成 "line N"，去掉行首孤立冒号，折叠空行

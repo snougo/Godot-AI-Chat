@@ -9,6 +9,11 @@ extends RefCounted
 
 const AIChatNetworkManager = preload("res://addons/godot_ai_chat/scripts/network/network_manager.gd")
 
+# 摘要输入中，单个工具参数 / 单条工具返回的最大保留字符数
+# 交接式总结需要还原关键参数与报错原文，因此放宽上限
+const SUMMARY_TOOL_ARGS_LIMIT: int = 4000
+const SUMMARY_TOOL_CONTENT_LIMIT: int = 3000
+
 
 # --- Public Functions ---
 
@@ -37,7 +42,7 @@ func compress_context(p_history: ChatMessageHistory, p_network_manager: AIChatNe
 	var summary_messages: Array[ChatMessage] = []
 	summary_messages.append(ChatMessage.new(ChatMessage.ROLE_SYSTEM, p_config.summary_prompt))
 	
-	var user_prompt: String = "Please summarize the following conversation:\n\n---\n" + conversation_text + "\n---\n"
+	var user_prompt: String = "以下是需要总结的对话内容：\n\n---\n" + conversation_text + "\n---\n"
 	summary_messages.append(ChatMessage.new(ChatMessage.ROLE_USER, user_prompt))
 	
 	# 4. 发送非流式摘要请求
@@ -72,7 +77,7 @@ func compress_context(p_history: ChatMessageHistory, p_network_manager: AIChatNe
 			new_history.add_message(raw_msg)
 	
 	# 5.2 添加摘要作为 User 消息
-	var summary_wrapper: String = "**[Previous Conversation Summary]**\n\n" + summary_content
+	var summary_wrapper: String = summary_content
 	new_history.add_user_message(summary_wrapper)
 	
 	return {"success": true, "new_history": new_history}
@@ -115,15 +120,15 @@ func _format_turns_for_summary(p_turns: Array) -> String:
 							var func_dict: Dictionary = tc.get("function", {})
 							var func_name: String = String(func_dict.get("name", "unknown"))
 							var args: String = String(func_dict.get("arguments", "{}"))
-							if args.length() > 500:
-								args = args.substr(0, 500) + "..."
+							if args.length() > SUMMARY_TOOL_ARGS_LIMIT:
+								args = args.substr(0, SUMMARY_TOOL_ARGS_LIMIT) + "... (truncated)"
 							lines.append("  → Called tool: %s(%s)" % [func_name, args])
 					else:
 						lines.append("[%s]: %s" % [role_label, msg.content])
 				ChatMessage.ROLE_TOOL:
 					var tool_content: String = msg.content
-					if tool_content.length() > 2000:
-						tool_content = tool_content.substr(0, 2000) + "\n... (truncated)"
+					if tool_content.length() > SUMMARY_TOOL_CONTENT_LIMIT:
+						tool_content = tool_content.substr(0, SUMMARY_TOOL_CONTENT_LIMIT) + "\n... (truncated)"
 					lines.append("[%s]: %s" % [role_label, tool_content])
 				_:
 					lines.append("[%s]: %s" % [role_label, msg.content])

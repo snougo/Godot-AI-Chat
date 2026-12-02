@@ -9,7 +9,7 @@ const CHAT_HUB_SCENE_PATH: String = "res://addons/godot_ai_chat/scene/chat_hub.t
 # 主 UI 控制器节点
 const AIChatUI = preload("res://addons/godot_ai_chat/scripts/ui/chat_ui.gd")
 # 插件图标
-const PLUGIN_ICON: Texture2D = preload("res://addons/godot_ai_chat/assets/icons/plugin_icon.svg")
+const PLUGIN_ICON: Texture2D = preload("res://addons/godot_ai_chat/theme/icons/plugin_icon.svg")
 # AI Debug Probe 通道（依赖 res://debug_probe/ 模块）
 const ProbeChannelScript := preload("res://debug_probe/probe_channel.gd")
 # 导出忽略脚本

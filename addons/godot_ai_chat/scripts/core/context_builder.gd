@@ -30,13 +30,13 @@ static func build_context(p_history: ChatMessageHistory, p_settings: PluginSetti
 			final_system_prompt += "\n\nYou are in the Project Root `res://`"
 	
 	# 3. 注入当前时间（本地日期，精确到天）
-	#var datetime_dict: Dictionary = Time.get_datetime_dict_from_system()
+	var datetime_dict: Dictionary = Time.get_datetime_dict_from_system()
 	#final_system_prompt += "\n===== CURRENT TIME =====\n\n"
-	#final_system_prompt += "Current Time: %04d-%02d-%02d\n\n" % [
-	#	datetime_dict.year,
-	#	datetime_dict.month,
-	#	datetime_dict.day,
-	#]
+	final_system_prompt += "Current Time: %04d-%02d-%02d\n\n" % [
+		datetime_dict.year,
+		datetime_dict.month,
+		datetime_dict.day,
+	]
 	#final_system_prompt += "========================\n\n"
 	
 	# 4 注入引擎版本（动态获取）

@@ -18,11 +18,11 @@ const TextViewerWindow := preload("res://addons/godot_ai_chat/scripts/ui/text_vi
 const SYNTAX_HIGHLIGHTER_RES: CodeHighlighter = preload(PluginPaths.CODE_HIGHLIGHT_THEME)
 
 # 角色标题样式资源
-const TITLE_STYLE_ASSISTANT: StyleBoxFlat = preload("res://addons/godot_ai_chat/assets/assistant_title.tres")
-const TITLE_STYLE_USER: StyleBoxFlat = preload("res://addons/godot_ai_chat/assets/user_title.tres")
-const TITLE_STYLE_TOOL: StyleBoxFlat = preload("res://addons/godot_ai_chat/assets/tool_title.tres")
+const TITLE_STYLE_ASSISTANT: StyleBoxFlat = preload("res://addons/godot_ai_chat/theme/assistant_title.tres")
+const TITLE_STYLE_USER: StyleBoxFlat = preload("res://addons/godot_ai_chat/theme/user_title.tres")
+const TITLE_STYLE_TOOL: StyleBoxFlat = preload("res://addons/godot_ai_chat/theme/tool_title.tres")
 # 统一背景样式资源
-const BG_STYLE: StyleBoxFlat = preload("res://addons/godot_ai_chat/assets/message_background.tres")
+const BG_STYLE: StyleBoxFlat = preload("res://addons/godot_ai_chat/theme/message_background.tres")
 
 # 行内代码颜色
 const INLINE_CODE_COLOR: Color = Color("#d2cf95")
@@ -62,6 +62,13 @@ const TOOL_ARGS_PROBE_WARN_USEC: int = 5000
 const TOOL_OUTPUT_INLINE_LIMIT: int = 200
 # 工具结果独立窗口标题
 const TOOL_OUTPUT_TITLE: String = "Tool Output"
+
+# 可点击文件路径：识别的资源路径前缀
+const LINK_PATH_SCHEMES: Array[String] = ["res://", "uid://"]
+# 资源路径白名单字符
+# [为什么用白名单] 路径常常紧贴中文书写（"见res://a.gd的内容"），
+# 黑名单会把紧跟的汉字一起吞进路径。确有中文文件名需求时把中文范围补进来即可。
+const LINK_PATH_CHARS: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./~%@+&=#"
 
 
 # --- @onready Vars ---
@@ -181,12 +188,6 @@ func set_content(p_role: String, p_content: String, p_model_name: String = "", p
 	_set_title(p_role, p_model_name)
 	_clear_content()
 	
-	# 工具角色：不走解析器，全部塞入单个 TextEdit
-	#if p_role == ChatMessage.ROLE_TOOL:
-	#	_create_tool_output_block()
-	#	_tool_text_edit.text = p_content
-	#	return
-	
 	# 工具角色：不建 TextEdit，只建「截断的 Label + 按需弹出的全文按钮」
 	if p_role == ChatMessage.ROLE_TOOL:
 		_tool_output_text = p_content
@@ -209,12 +210,6 @@ func start_stream(p_role: String, p_model_name: String = "") -> void:
 	_set_title(p_role, p_model_name)
 	_clear_content()
 	
-	# 工具角色流式模式
-	#if p_role == ChatMessage.ROLE_TOOL:
-	#	_create_tool_output_block()
-	#	_streaming = true
-	#	return
-	
 	if p_role == ChatMessage.ROLE_TOOL:
 		_tool_output_text = ""
 		_create_tool_output_block()
@@ -230,12 +225,6 @@ func start_stream(p_role: String, p_model_name: String = "") -> void:
 func append_chunk(p_text: String) -> void:
 	if p_text.is_empty():
 		return
-	
-	# 工具模式：追加到 TextEdit，不走解析器
-	#if is_instance_valid(_tool_text_edit):
-	#	_tool_text_edit.text += p_text
-	#	_tool_text_edit.scroll_vertical = _tool_text_edit.get_line_count() - 1
-	#	return
 	
 	# 工具模式：累积文本并刷新预览。预览被截断封顶，刷新成本恒定；
 	# 工具结果实际是一次性入库，这里只是为将来可能的分段输出留口。
@@ -266,9 +255,7 @@ func append_reasoning(p_text: String) -> void:
 
 # 结束流式接收，刷新解析器缓冲区
 func finish_stream() -> void:
-	# 工具模式：无需特殊处理
-	#if is_instance_valid(_tool_text_edit):
-	#	return
+	_streaming = false
 	
 	# 工具模式：正文已累积在 _tool_output_text 中，无需收尾
 	if is_instance_valid(_tool_output_label):
@@ -279,7 +266,8 @@ func finish_stream() -> void:
 		_start_reasoning_fill()
 	
 	_parser.flush()
-	_finish_typing()
+	# 必须放在 _parser.flush() 之后：flush 可能新建文本块（残余表格 / 引用块收尾）
+	_reveal_all_text_blocks()
 
 
 # 设置错误信息显示
@@ -367,9 +355,6 @@ func show_tool_call(p_tool_call: Dictionary) -> void:
 	popout_args_button.flat = true
 	popout_args_button.focus_mode = Control.FOCUS_NONE
 	popout_args_button.tooltip_text = "Click Popout to view the full content."
-	#popout_args_button.pressed.connect(func():
-	#	_show_text_viewer(_build_args_viewer_text(String(args_label.get_meta("full_args", ""))), false)
-	#)
 	popout_args_button.pressed.connect(func():
 		_show_text_viewer(_build_args_viewer_text(String(args_label.get_meta("full_args", ""))), TextViewerWindow.ViewKind.ARGS)
 	)
@@ -417,7 +402,7 @@ func display_image(p_data: PackedByteArray, p_mime: String) -> void:
 
 # 挂起内容渲染（用于视口外优化）
 func suspend_content() -> void:
-	if _is_suspended or _typing_active:
+	if _is_suspended or _typing_active or _streaming:
 		return
 	
 	_is_suspended = true
@@ -691,6 +676,37 @@ func _insert_reasoning_text(p_text: String) -> void:
 
 
 # 创建文本块 UI
+#func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabel:
+#	var rtl: RichTextLabel = RichTextLabel.new()
+#	rtl.bbcode_enabled = true
+#	rtl.fit_content = true
+#	rtl.selection_enabled = true
+#	rtl.focus_mode = Control.FOCUS_CLICK
+#	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	
+	# 处理 URL 链接点击，打开系统默认浏览器
+	#rtl.meta_clicked.connect(func(p_meta: Variant):
+	#	if typeof(p_meta) == TYPE_STRING:
+	#		var url: String = p_meta as String
+	#		if url.begins_with("http://") or url.begins_with("https://"):
+	#			OS.shell_open(url)
+	#)
+	
+	#var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_initial_text, _palette)
+	#rtl.clear()
+	#_render_segments(rtl, segments)
+	
+	#if not p_initial_text.is_empty():
+	#	_is_first_text = false
+	# [P0] 原先这里还有一行用 rtl.text 判空白的 _previous_line_was_blank 初始化：
+	# rtl.text 是 BBCode 源串而非可见文本，判断不可靠；该状态由 _append_plain_line() 统一维护。
+	
+	#if not p_instant:
+	#	rtl.visible_characters = 0
+	#_content_container.add_child(rtl)
+	#return rtl
+
+# 创建文本块 UI
 func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabel:
 	var rtl: RichTextLabel = RichTextLabel.new()
 	rtl.bbcode_enabled = true
@@ -699,13 +715,11 @@ func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabe
 	rtl.focus_mode = Control.FOCUS_CLICK
 	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	
-	# 处理 URL 链接点击，打开系统默认浏览器
-	rtl.meta_clicked.connect(func(p_meta: Variant):
-		if typeof(p_meta) == TYPE_STRING:
-			var url: String = p_meta as String
-			if url.begins_with("http://") or url.begins_with("https://"):
-				OS.shell_open(url)
-	)
+	# 处理链接点击：网页交给系统浏览器，资源路径交给编辑器打开
+	rtl.meta_clicked.connect(_on_meta_clicked)
+	# 悬停切换手型光标：让"这段文字可点"有可见反馈
+	rtl.meta_hover_started.connect(_on_meta_hover_changed.bind(rtl, true))
+	rtl.meta_hover_ended.connect(_on_meta_hover_changed.bind(rtl, false))
 	
 	var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_initial_text, _palette)
 	rtl.clear()
@@ -777,23 +791,20 @@ func _get_table_align(p_column: int) -> String:
 
 # 普通文本行渲染（含空行压缩）
 func _append_plain_line(p_text: String, p_instant: bool) -> void:
-	# 原先这一步在 _append_to_text() 开头
-	# 现在每个块事件自行进入渲染层，统一放这里
-	_ensure_text_block(p_instant)
-	
-	var rtl: RichTextLabel = _last_ui_node as RichTextLabel
-	if rtl == null:
-		return
-	
-	var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_text, _palette)
 	var is_blank: bool = p_text.strip_edges().is_empty()
 	
-	# 开头空行 → 跳过（不渲染）
+	# 开头空行 → 跳过（不渲染，也不提前创建 RichTextLabel）
 	if _is_first_text and is_blank:
 		return
 	
 	# 连续多余的空行 → 跳过（压缩为1个）
 	if is_blank and _previous_line_was_blank:
+		return
+	
+	_ensure_text_block(p_instant)
+	
+	var rtl: RichTextLabel = _last_ui_node as RichTextLabel
+	if rtl == null:
 		return
 	
 	# 需要保留的单个空行（非开头、上一行不是空行）→ 渲染一个换行符
@@ -803,6 +814,7 @@ func _append_plain_line(p_text: String, p_instant: bool) -> void:
 		_is_first_text = false
 		return
 	
+	var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_text, _palette)
 	_previous_line_was_blank = false
 	_is_first_text = false
 	
@@ -883,6 +895,10 @@ func _create_code_block(p_lang: String) -> void:
 
 
 # 追加内容到代码块
+# [为什么保留行尾换行 + insert_text_at_caret] 两者是配套的：插入后光标落在新一行第 0 列，
+# 引擎"把光标滚进可视区"的横向目标恒为 0，代码块因此不会被横向滚动
+# （否则单行块会被滚到一个很小的偏移上，表现为行号贴边、左边距和别的块不一样）。
+# 代价：文档末尾会多出一条空行（行号槽里可见），这是为换取外观一致而有意接受的取舍。
 func _append_to_code(p_text: String) -> void:
 	if _last_ui_node is CodeEdit:
 		_last_ui_node.insert_text_at_caret(p_text)
@@ -943,9 +959,9 @@ func _trigger_typewriter(p_node: RichTextLabel) -> void:
 
 # 强制结束打字机效果
 func _finish_typing() -> void:
-	if _typing_active and is_instance_valid(_current_typing_node):
+	if is_instance_valid(_current_typing_node):
 		_current_typing_node.visible_characters = -1
-		_typing_active = false
+	_typing_active = false
 
 
 # 打字机循环逻辑
@@ -998,7 +1014,6 @@ func _show_text_viewer(p_text: String, p_view: int) -> void:
 		add_child(_text_viewer_window)
 		AIChatLogger.debug("[ChatMessageBlock] Text viewer created")
 	
-	#_text_viewer_window.show_content(p_text, p_is_code_view)
 	_text_viewer_window.show_content(p_text, p_view)
 
 
@@ -1058,37 +1073,224 @@ func _format_args_readable(p_value: Variant, p_indent: String = "") -> String:
 # [P3 合并] 连续的 PLAIN 片段先拼成字符串再一次性 append_text：一行文本通常被切成
 # 5~10 个片段，合并后 append_text 调用次数降到 1~3 次。
 # [特例] "[lb]"/"[rb]" 必须走 add_text：流式打字机下它们会被字面显示（既有踩坑记录）。
+#func _render_segments(p_rtl: RichTextLabel, p_segments: Array[MarkdownSegment]) -> void:
+#	var buffer: String = ""
+	
+	#for segment in p_segments:
+	#	if segment.kind == MarkdownToBBCode.SEGMENT_CODE:
+	#		if not buffer.is_empty():
+	#			p_rtl.append_text(buffer)
+	#			buffer = ""
+	#		p_rtl.push_color(_palette.inline_code)
+	#		p_rtl.add_text(segment.text)
+	#		p_rtl.pop()
+	#		continue
+		
+		# PLAIN
+		#if segment.text == "[lb]" or segment.text == "[rb]":
+		#	if not buffer.is_empty():
+		#		p_rtl.append_text(buffer)
+		#		buffer = ""
+		#	p_rtl.add_text("[" if segment.text == "[lb]" else "]")
+		#else:
+		#	buffer += segment.text
+	
+	#if not buffer.is_empty():
+	#	p_rtl.append_text(buffer)
+
+# 渲染一段 segments 到 RichTextLabel
+# [P3 合并] 连续的 PLAIN 片段先拼成字符串再一次性 flush：一行文本通常被切成
+# 5~10 个片段，合并后写入次数降到 1~3 次。
+# [特例] "[lb]"/"[rb]" 必须走 add_text：流式打字机下它们会被字面显示（既有踩坑记录）。
 func _render_segments(p_rtl: RichTextLabel, p_segments: Array[MarkdownSegment]) -> void:
 	var buffer: String = ""
 	
 	for segment in p_segments:
 		if segment.kind == MarkdownToBBCode.SEGMENT_CODE:
 			if not buffer.is_empty():
-				p_rtl.append_text(buffer)
+				_append_text_with_links(p_rtl, buffer)
 				buffer = ""
-			p_rtl.push_color(_palette.inline_code)
-			p_rtl.add_text(segment.text)
-			p_rtl.pop()
+			# 行内代码：路径段用链接色，其余保持行内代码色
+			_append_text_with_links(p_rtl, segment.text, true)
 			continue
 		
 		# PLAIN
 		if segment.text == "[lb]" or segment.text == "[rb]":
 			if not buffer.is_empty():
-				p_rtl.append_text(buffer)
+				_append_text_with_links(p_rtl, buffer)
 				buffer = ""
 			p_rtl.add_text("[" if segment.text == "[lb]" else "]")
 		else:
 			buffer += segment.text
 	
 	if not buffer.is_empty():
-		p_rtl.append_text(buffer)
+		_append_text_with_links(p_rtl, buffer)
+
+
+# --- 可点击资源路径 ---
+
+# 书写一段文本：其中的资源路径渲染为可点击链接
+# [param p_code_style]: true = 非路径部分使用行内代码配色（用于行内代码片段）
+func _append_text_with_links(p_rtl: RichTextLabel, p_text: String, p_code_style: bool = false) -> void:
+	var spans: Array[Vector2i] = _scan_resource_paths(p_text)
+	if spans.is_empty():
+		_append_plain_part(p_rtl, p_text, p_code_style)
+		return
+	
+	var cursor: int = 0
+	for span: Vector2i in spans:
+		if span.x > cursor:
+			_append_plain_part(p_rtl, p_text.substr(cursor, span.x - cursor), p_code_style)
+		
+		var path_text: String = p_text.substr(span.x, span.y - span.x)
+		# push_meta + add_text 而不是 [url=...]：不走 BBCode 解析，
+		# 路径里的 [ ] 等字符不会把标签结构打乱
+		p_rtl.push_meta(path_text)
+		p_rtl.push_color(_palette.link)
+		p_rtl.add_text(path_text)
+		p_rtl.pop()
+		p_rtl.pop()
+		cursor = span.y
+	
+	if cursor < p_text.length():
+		_append_plain_part(p_rtl, p_text.substr(cursor), p_code_style)
+
+
+# 书写非路径部分
+func _append_plain_part(p_rtl: RichTextLabel, p_text: String, p_code_style: bool) -> void:
+	if not p_code_style:
+		p_rtl.append_text(p_text)
+		return
+	p_rtl.push_color(_palette.inline_code)
+	p_rtl.add_text(p_text)
+	p_rtl.pop()
+
+
+# 在纯文本（可能含 BBCode 标签）中定位资源路径，返回 [start, end) 区间
+# [为什么跳过 [...] 标签] 渲染前 AI 自己写的 Markdown 链接已经变成 [url=res://...]，
+# 若把参数里的路径也替换掉，会把标签撕碎，后面的正文会被整段当成 url 参数。
+func _scan_resource_paths(p_text: String) -> Array[Vector2i]:
+	var spans: Array[Vector2i] = []
+	var text_len: int = p_text.length()
+	var i: int = 0
+	
+	while i < text_len:
+		if p_text[i] == "[":
+			var tag_end: int = p_text.find("]", i + 1)
+			i = (tag_end + 1) if tag_end != -1 else (i + 1)
+			continue
+		
+		var scheme_len: int = 0
+		for scheme: String in LINK_PATH_SCHEMES:
+			if p_text.substr(i, scheme.length()) == scheme:
+				scheme_len = scheme.length()
+				break
+		
+		if scheme_len == 0:
+			i += 1
+			continue
+		
+		var j: int = i + scheme_len
+		while j < text_len and p_text[j] in LINK_PATH_CHARS:
+			j += 1
+		# 剥掉尾部多余的句点："见 res://a.gd." 这类英文句号不属于路径
+		while j > i + scheme_len and p_text[j - 1] == ".":
+			j -= 1
+		
+		if j > i + scheme_len:
+			spans.append(Vector2i(i, j))
+			i = j
+		else:
+			i += scheme_len
+	
+	return spans
+
+
+# 链接点击分发
+func _on_meta_clicked(p_meta: Variant) -> void:
+	if typeof(p_meta) != TYPE_STRING:
+		return
+	
+	var link: String = p_meta as String
+	if link.begins_with("http://") or link.begins_with("https://"):
+		OS.shell_open(link)
+		return
+	if link.begins_with("res://") or link.begins_with("uid://"):
+		_open_resource_link(link)
+
+
+# 悬停状态切换光标形状
+func _on_meta_hover_changed(_p_meta: Variant, p_rtl: RichTextLabel, p_hovered: bool) -> void:
+	if is_instance_valid(p_rtl):
+		p_rtl.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if p_hovered else Control.CURSOR_ARROW
+
+
+# 在编辑器中打开资源路径
+# 目录 → 系统文件管理器；脚本 / 着色器 / 场景按类型路由；
+# 可加载的资源用 edit_resource；其余文件（.md / .json / .cfg 等）交给系统默认程序
+func _open_resource_link(p_path: String) -> void:
+	var res_path: String = p_path
+	
+	if res_path.begins_with("uid://"):
+		var uid: int = ResourceUID.text_to_id(res_path)
+		if not ResourceUID.has_id(uid):
+			AIChatLogger.error("Link target UID not found: %s" % res_path)
+			return
+		res_path = ResourceUID.get_id_path(uid)
+	
+	# 目录必须优先判断：文件夹没有扩展名，落到下面的路由只会得到"目标不存在"
+	# [为什么用 shell_show_in_file_manager] 它会把文件管理器打开到该目录并选中它，
+	# 比 shell_open 多一层定位信息；失败时回退到 shell_open。
+	if DirAccess.dir_exists_absolute(res_path):
+		var local_dir: String = ProjectSettings.globalize_path(res_path)
+		var dir_err: Error = OS.shell_show_in_file_manager(local_dir, true)
+		if dir_err != OK:
+			OS.shell_open(local_dir)
+		return
+	
+	if not FileAccess.file_exists(res_path):
+		AIChatLogger.error("Link target not found: %s" % res_path)
+		return
+	
+	var ext: String = res_path.get_extension().to_lower()
+	
+	match ext:
+		"gd":
+			var script_res: Resource = load(res_path)
+			if script_res is Script:
+				# edit_script() 自身会切到脚本编辑器并把焦点给到该脚本，
+				# 因此不再调用 set_main_screen_editor("Script")：
+				# 主屏名由编辑器内部构造，部分版本/编辑器状态下会报
+				# "The editor name 'Script' was not found."
+				EditorInterface.edit_script(script_res)
+			else:
+				AIChatLogger.error("Not a script: %s" % res_path)
+			return
+		"gdshader", "glsl", "shader":
+			# 不切 Script 主屏：否则同一文件会同时存在两份 buffer（详见 open_file_tool 注释）
+			var shader_res: Resource = load(res_path)
+			if shader_res is Shader:
+				EditorInterface.edit_resource(shader_res)
+			else:
+				AIChatLogger.error("Not a shader: %s" % res_path)
+			return
+		"tscn", "scn":
+			EditorInterface.open_scene_from_path(res_path)
+			return
+	
+	if ResourceLoader.exists(res_path):
+		var res: Resource = load(res_path)
+		if res != null:
+			EditorInterface.edit_resource(res)
+			return
+	
+	# 非资源文件：交给系统默认程序打开
+	# [保留这个行为] .md / .json / .cfg 用默认应用打开比内嵌查看器顺手，这是有意为之
+	OS.shell_open(ProjectSettings.globalize_path(res_path))
 
 
 # 清空所有内容
 func _clear_content() -> void:
-	# queue_free 后变量要清掉
-	#_tool_text_edit = null
-	
 	# 工具结果：正文只存在本变量，块被复用/清理时必须一并重置
 	_tool_output_text = ""
 	_tool_output_label = null
@@ -1126,12 +1328,32 @@ func _clear_content() -> void:
 	_table_row_index = 0
 
 
+# 让指定文本块整体可见（结束打字机 + 解除 visible_characters 限制）
+func _reveal_all(p_rtl: RichTextLabel) -> void:
+	_finish_typing()
+	if not is_instance_valid(p_rtl):
+		return
+	if p_rtl.visible_characters != -1:
+		p_rtl.visible_characters = -1
+
+
+# 兜底：把本块内所有文本块整体显示出来
+func _reveal_all_text_blocks() -> void:
+	_finish_typing()
+	for child: Node in _content_container.get_children():
+		if child is RichTextLabel:
+			(child as RichTextLabel).visible_characters = -1
+
+
 # 确保当前文本块是 RichTextLabel（代码块结束后 _last_ui_node 是 CodeEdit）
 # [param p_instant]: true = 整块渲染，不做打字机
 func _ensure_text_block(p_instant: bool) -> void:
 	if not _last_ui_node is RichTextLabel:
 		_finish_typing()
 		_last_ui_node = _create_text_block("", p_instant)
+		return
+	if p_instant:
+		_reveal_all(_last_ui_node as RichTextLabel)
 
 
 # 同步内容子树的挂载状态：只有「未挂起」且「未折叠」时才挂在场景树上
@@ -1219,12 +1441,12 @@ func _on_parser_code_end() -> void:
 
 # 表格开始：列数与对齐由解析器给出，这里只做渲染准备
 func _on_parser_table_start(p_columns: int, p_aligns: Array[String]) -> void:
-	# 表格是整块 append 的，先结束打字机：
-	# 否则 visible_characters 停在旧值，表格会"藏"在打字机后面（整块延迟出现）
-	_finish_typing()
-	
+	# 表格是整块 append 的，先结束打字机并确保当前文本块解除 visible_characters 限制
 	if not _last_ui_node is RichTextLabel:
+		_finish_typing()
 		_last_ui_node = _create_text_block("", true)
+	else:
+		_reveal_all(_last_ui_node as RichTextLabel)
 	
 	_in_table = true
 	_table_columns = p_columns

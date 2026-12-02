@@ -34,7 +34,7 @@ func execute(p_args: Dictionary) -> ToolResult:
 	var output: String = "## Available Skills\n"
 	
 	for skill_name in all_skills:
-		var status_text: String = "Available for Sub-Agent"
+		var status_text: String = "Available for Skill-Agent"
 		
 		var skill_res = ToolRegistry.available_skills.get(skill_name)
 		var desc := ""

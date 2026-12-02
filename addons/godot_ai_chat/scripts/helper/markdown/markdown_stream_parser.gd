@@ -1,45 +1,47 @@
 extends RefCounted
 
-## 流式 Markdown 块级解析器
-##
-## 把流式输入切成"块"，每块用专门的信号交付；渲染层只负责"把块画出来"，
-## 不再判断"这一行长什么样"。
-##
-## 本类负责的块：围栏代码块、表格；其余行按普通行（text_line）或空行（blank）交付。
-## 行内 Markdown（粗体、行内代码、链接…）仍由 MarkdownToBBCode 处理；
-## 唯一例外是表格行——它必须先按 | 切分，而切分逻辑本来就在 MarkdownToBBCode 里。
-##
-## 使用方式：
-##   1. 连接需要的块信号
-##   2. 调用 feed() 喂入流式文本
-##   3. 流结束时调用 flush() 刷新残余缓冲区（同时收尾未完结的块）
-##   4. 重置时调用 reset()
+# 流式 Markdown 块级解析器
+#
+# 把流式输入切成"块"，每块用专门的信号交付；渲染层只负责"把块画出来"，
+# 不再判断"这一行长什么样"。
+#
+# 本类负责的块：围栏代码块、表格；其余行按普通行（text_line）或空行（blank）交付。
+# 行内 Markdown（粗体、行内代码、链接…）仍由 MarkdownToBBCode 处理；
+# 唯一例外是表格行——它必须先按 | 切分，而切分逻辑本来就在 MarkdownToBBCode 里。
+#
+# 使用方式：
+#   1. 连接需要的块信号
+#   2. 调用 feed() 喂入流式文本
+#   3. 流结束时调用 flush() 刷新残余缓冲区（同时收尾未完结的块）
+#   4. 重置时调用 reset()
 
 
 # --- Signals ---
 
-## 普通段落行（原始 Markdown，含尾随换行符）
+# 普通段落行（原始 Markdown，含尾随换行符）
 signal text_line(p_line: String)
-## 空行
+# 空行
 signal blank()
-## 围栏代码块开始；[param p_lang] 为围栏后的语言标识符，可为空
+# 围栏代码块开始；[param p_lang] 为围栏后的语言标识符，可为空
 signal code_start(p_lang: String)
-## 围栏代码块内容行（含尾随换行符）
+# 围栏代码块内容行（含尾随换行符）
+# 行尾换行符是为 RichTextLabel 的 append_text 准备的。写入 CodeEdit 时不要去掉它：
+# 保留换行能让 insert_text_at_caret() 后的光标落在列 0，避免代码块被横向滚动。
 signal code_line(p_line: String)
-## 围栏代码块结束
+# 围栏代码块结束
 signal code_end()
-## 表格开始；[param p_aligns] 为每列对齐方式（"left" / "center" / "right"）
+# 表格开始；[param p_aligns] 为每列对齐方式（"left" / "center" / "right"）
 signal table_start(p_columns: int, p_aligns: Array[String])
-## 表格行；元素为单元格的**原始文本**（String），行内转换由渲染层负责
+# 表格行；元素为单元格的**原始文本**（String），行内转换由渲染层负责
 signal table_row(p_cells: Array)
-## 表格结束
+# 表格结束
 signal table_end()
-## 列表项；[param p_depth] 层级（从 0 开始）、[param p_marker] 原始标记（`-` / `*` / `+` / `1.`）、
-## [param p_text] 内容原文
+# 列表项；[param p_depth] 层级（从 0 开始）、[param p_marker] 原始标记（`-` / `*` / `+` / `1.`）、
+# [param p_text] 内容原文
 signal list_item(p_depth: int, p_marker: String, p_text: String)
-## 引用块（整块交付）；元素为去掉 `>` 后的原始行
+# 引用块（整块交付）；元素为去掉 `>` 后的原始行
 signal quote(p_lines: PackedStringArray)
-## 分隔线（--- / *** / ___）
+# 分隔线（--- / *** / ___）
 signal rule()
 
 
@@ -50,7 +52,7 @@ const MarkdownToBBCode := preload("res://addons/godot_ai_chat/scripts/helper/mar
 
 # --- Enums ---
 
-## 内部解析状态（不暴露给外部）
+# 内部解析状态（不暴露给外部）
 enum _ParseState {
 	TEXT,   ## 普通文本模式
 	CODE,   ## 围栏代码块模式
@@ -78,8 +80,10 @@ var _nested_depth: int = 0
 
 # 表格：待确认的首行（等下一行才能判断它是表头还是普通段落）
 var _table_pending_header: Array = []
+
 # 表格：待确认首行的原始文本（最终判定为普通段落时按原文回退）
 var _table_pending_line: String = ""
+
 # 表格：已确定的列数与每列对齐方式
 var _table_columns: int = 0
 var _table_aligns: Array[String] = []
@@ -111,7 +115,7 @@ var _re_rule: RegEx = RegEx.create_from_string("^ {0,3}([-*_])( *\\1){2,} *$")
 
 # --- Public Functions ---
 
-## 重置解析器到初始状态
+# 重置解析器到初始状态
 func reset() -> void:
 	_state = _ParseState.TEXT
 	_line_buffer = ""
@@ -122,8 +126,8 @@ func reset() -> void:
 	_reset_table()
 
 
-## 喂入一段文本，自动提取完整行并解析
-## [param p_text]: 新增的文本片段
+# 喂入一段文本，自动提取完整行并解析
+# [param p_text]: 新增的文本片段
 func feed(p_text: String) -> void:
 	if p_text.is_empty():
 		return
@@ -131,8 +135,8 @@ func feed(p_text: String) -> void:
 	_drain_lines()
 
 
-## 刷新缓冲区（流结束时必须调用）
-## 将缓冲区中不完整的最后一行作为独立行处理，并收尾未完结的块。
+# 刷新缓冲区（流结束时必须调用）
+# 将缓冲区中不完整的最后一行作为独立行处理，并收尾未完结的块。
 func flush() -> void:
 	if not _line_buffer.is_empty():
 		var remaining: String = _line_buffer
@@ -151,12 +155,12 @@ func flush() -> void:
 	_flush_quote()
 
 
-## 查询当前是否在代码块内
+# 查询当前是否在代码块内
 func is_in_code_block() -> bool:
 	return _state == _ParseState.CODE
 
 
-## 获取缓冲区中尚未处理的文本（可用于 UI 预览）
+# 获取缓冲区中尚未处理的文本（可用于 UI 预览）
 func get_pending_text() -> String:
 	return _line_buffer
 

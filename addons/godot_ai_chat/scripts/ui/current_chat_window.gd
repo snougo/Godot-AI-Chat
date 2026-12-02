@@ -27,7 +27,9 @@ const CULLING_INTERVAL: float = 0.2 # 每秒检测5次，足够平滑且低耗
 # 消息块场景
 const CHAT_MESSAGE_BLOCK_SCENE: PackedScene = preload(PluginPaths.CHAT_MESSAGE_BLOCK_SCENE)
 # [自动滚动] 距底部多少像素以内视为"在底部"
-const BOTTOM_THRESHOLD: float = 50.0
+# [不要调大] 该容差直接决定"用户滚走一格滚轮后会不会被拽回去"：
+# 容差过大时，用户只滚一格仍被判为在底部，下一次内容增长就会被重新拉到底。
+const BOTTOM_THRESHOLD: float = 16.0
 # 可视性剔除缓冲区（像素）：上下各预留，确保快速滚动时不会看到空白
 const CULLING_BUFFER: float = 400.0
 # 剔除调试输出的可见块数量阈值（低于该值不打印，避免刷屏）
@@ -298,7 +300,12 @@ func _on_history_message_added(p_msg: ChatMessage) -> void:
 		return
 	
 	_render_message(p_msg)
-	_scroll_to_bottom()
+	# 用户自己发出的消息必须让他看到；其余来源（工具结果、助手回复等）
+	# 只在用户本就停在底部时才跟随，避免打断向上翻阅历史
+	if p_msg.role == ChatMessage.ROLE_USER:
+		_scroll_to_bottom()
+	else:
+		_follow_to_bottom_if_enabled()
 
 
 # 渲染单条消息为 UI block
@@ -405,16 +412,49 @@ func _ensure_streaming_block() -> void:
 		for tc: Dictionary in partial.tool_calls:
 			_streaming_block.show_tool_call(tc)
 	
-	_scroll_to_bottom()
+	_follow_to_bottom_if_enabled()
 
 
-# 滚动到列表底部
+# 强制滚动到列表底部
+# [使用场景] 仅限"必须让用户看到最新内容"的场合：加载/重绘会话、用户自己发出消息、
+# 错误提示。常规消息渲染必须走 _follow_to_bottom_if_enabled()，
+# 否则会夺走用户正在查看的历史位置。
 func _scroll_to_bottom() -> void:
 	_auto_scroll_enabled = true
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if chat_scroll_container.get_v_scroll_bar():
-		chat_scroll_container.scroll_vertical = chat_scroll_container.get_v_scroll_bar().max_value
+	_apply_auto_scroll()
+
+
+# 仅在用户本就处于底部时才跟随到底部
+# [为什么 await 之后再判一次] 等待布局的这两帧里用户可能已经滚走，
+# 必须以那一刻的意图为准，否则会把用户刚滚出的位置拽回去。
+func _follow_to_bottom_if_enabled() -> void:
+	if not _auto_scroll_enabled:
+		return
+	
+	await get_tree().process_frame
+	await get_tree().process_frame
+	
+	if not _auto_scroll_enabled:
+		return
+	
+	_apply_auto_scroll()
+
+
+# 判断给定滚动值是否已贴近底部
+# [容差用途] 布局更新与滚动值更新存在一帧错位，严格要求等于底部会导致判定抖动。
+# 内容不足一屏时恒为 true，避免用户"无法停在非底部"。
+func _is_near_bottom(p_value: float) -> bool:
+	if not is_instance_valid(chat_scroll_container):
+		return true
+	
+	var sb: ScrollBar = chat_scroll_container.get_v_scroll_bar()
+	if sb == null:
+		return true
+	
+	var max_scroll: float = sb.max_value - sb.page
+	return p_value >= max_scroll - BOTTOM_THRESHOLD
 
 
 # 即时滚动到底部（layout 更新后执行）
@@ -456,16 +496,9 @@ func _on_scroll_bar_changed() -> void:
 	_is_auto_scrolling = false
 
 
-# ScrollBar 值变化时触发（用户手动滚动），更新自动滚动状态
+# ScrollBar 值变化时触发（用户手动滚动），更新自动跟随的意图
 func _on_scroll_value_changed(p_value: float) -> void:
 	if _is_auto_scrolling:
 		return  # 程序触发的，忽略
-	if not is_instance_valid(chat_scroll_container):
-		return
-	var sb: ScrollBar = chat_scroll_container.get_v_scroll_bar()
-	if sb and sb.max_value > 0:
-		var max_scroll: float = sb.max_value - sb.page
-		if p_value >= max_scroll - BOTTOM_THRESHOLD:
-			_auto_scroll_enabled = true
-		else:
-			_auto_scroll_enabled = false
+	
+	_auto_scroll_enabled = _is_near_bottom(p_value)

@@ -32,7 +32,7 @@ const CONSOLE_FLUSH_THRESHOLD: int = 160
 # [为什么不含超时与连接失败] network_timeout 默认 180s，重试会把一次失败放大成数分钟卡死
 const RETRYABLE_STATUS_CODES: Array[int] = [429, 500, 502, 503, 504]
 # 最大重试次数（不含首次请求），即最多发出 RETRY_MAX_ATTEMPTS + 1 次请求
-const RETRY_MAX_ATTEMPTS: int = 3
+const RETRY_MAX_ATTEMPTS: int = 2
 # 指数退避基础秒数：10 → 20 → 40
 const RETRY_BASE_DELAY_S: float = 10.0
 # 单次等待上限：服务端可能回 Retry-After: 3600，必须夹住

@@ -1,10 +1,10 @@
 extends RefCounted
 
-## Markdown 转 BBCode 转换器
-##
-## 纯文本处理，无任何 UI 依赖。
-## 将 Markdown 文本行转换为 RichTextLabel 可用的 BBCode 格式。
-## 支持：标题、粗体/斜体/粗斜体、行内代码、链接、自动链接、删除线、表格、反斜杠转义。
+# Markdown 转 BBCode 转换器
+#
+# 纯文本处理，无任何 UI 依赖。
+# 将 Markdown 文本行转换为 RichTextLabel 可用的 BBCode 格式。
+# 支持：标题、粗体/斜体/粗斜体、行内代码、链接、自动链接、删除线、表格、反斜杠转义。
 
 
 # --- Constants ---
@@ -29,8 +29,8 @@ const SEGMENT_CODE: MarkdownSegment.Kind = MarkdownSegment.Kind.CODE
 
 # --- Public Static Functions ---
 
-## 把表格行拆成纯文本单元格（处理 \| 转义与反引号代码段内的 |）
-## [param p_line]: 表格行文本，如 "| a | b |"
+# 把表格行拆成纯文本单元格（处理 \| 转义与反引号代码段内的 |）
+# [param p_line]: 表格行文本，如 "| a | b |"
 static func split_table_row(p_line: String) -> Array[String]:
 	var row: String = p_line.strip_edges()
 	if row.begins_with("|"):
@@ -82,9 +82,9 @@ static func split_table_row(p_line: String) -> Array[String]:
 	return cells
 
 
-## 判断一行是否为表格的分隔行（表头与数据行之间的 |---|---|）
-## 要求：至少含一个 |，且每个非空单元格只由 0~2 个 : 与 1 个以上 - 组成。
-## 这样普通的 --- 或 "a | b" 不会被误判。
+# 判断一行是否为表格的分隔行（表头与数据行之间的 |---|---|）
+# 要求：至少含一个 |，且每个非空单元格只由 0~2 个 : 与 1 个以上 - 组成。
+# 这样普通的 --- 或 "a | b" 不会被误判。
 static func is_table_separator(p_line: String) -> bool:
 	var text: String = p_line.strip_edges()
 	if not text.contains("|"):
@@ -106,8 +106,8 @@ static func is_table_separator(p_line: String) -> bool:
 	return has_cell
 
 
-## 解析分隔行里每列的对齐方式：":---" 左、"---:" 右、":---:" 居中
-## [param p_line]: 分隔行，如 "|:---|:---:|---:|"
+# 解析分隔行里每列的对齐方式：":---" 左、"---:" 右、":---:" 居中
+# [param p_line]: 分隔行，如 "|:---|:---:|---:|"
 static func parse_table_alignments(p_line: String) -> Array[String]:
 	var aligns: Array[String] = []
 	
@@ -123,8 +123,8 @@ static func parse_table_alignments(p_line: String) -> Array[String]:
 	return aligns
 
 
-## 把一段行内 Markdown 转成 segments
-## [param p_palette]: 渲染配色
+# 把一段行内 Markdown 转成 segments
+# [param p_palette]: 渲染配色
 static func convert_inline_to_segments(p_text: String, p_palette: MarkdownPalette) -> Array[MarkdownSegment]:
 	return _convert_inline_to_segments(p_text, p_palette)
 

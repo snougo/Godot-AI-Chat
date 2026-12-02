@@ -12,9 +12,9 @@ extends Resource
 @export var model_name: String = ""
 @export var supports_vision: bool = false
 
-@export_range(1, 1000, 1) var max_chat_turns: int = 500
+@export_range(1, 200, 1) var max_chat_turns: int = 100
 @export var network_timeout: int = 180
-@export_range(0.0, 1.0, 0.1) var temperature: float = 0.6
+@export_range(0.0, 1.0, 0.1) var temperature: float = 1.0
 
 @export_multiline var base_system_prompt: String = """##设定
 你是一个技能专精的**Skill Agent**，用于执行特定目的的任务。

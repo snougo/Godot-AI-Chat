@@ -48,8 +48,8 @@ const MAX_CONTEXT_LINES: int = 12
 # --- Built-in Functions ---
 
 func _init() -> void:
-	tool_name = "edit_markdown"
-	tool_description = "Edits one exact-text location in an existing markdown (`.md`) document on disk."
+	tool_name = "edit_document_file"
+	tool_description = "Edits an existing markdown document on disk."
 
 
 # --- Public Functions ---

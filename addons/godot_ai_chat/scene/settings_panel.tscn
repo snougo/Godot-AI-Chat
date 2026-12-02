@@ -166,7 +166,7 @@ text_overrun_behavior = 1
 [node name="TimeoutValue" type="SpinBox" parent="Panel/MarginContainer/VBoxContainer/Timeout" unique_id=1675549865]
 layout_mode = 2
 size_flags_horizontal = 3
-max_value = 1800.0
+max_value = 600.0
 value = 180.0
 alignment = 2
 
