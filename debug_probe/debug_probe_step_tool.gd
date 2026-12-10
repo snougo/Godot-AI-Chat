@@ -1,4 +1,4 @@
-extends AiTool
+extends GAC_AiTool
 
 # Drives the AI Debug Probe module frame by frame.
 #
@@ -64,13 +64,13 @@ func get_parameters_schema() -> Dictionary:
 	}
 
 
-func execute(p_args: Dictionary) -> ToolResult:
+func execute(p_args: Dictionary) -> GAC_ToolResult:
 	var channel: Variant = ChannelScript.instance
 	if channel == null:
-		return ToolResult.fail("Error: the AI Debug Probe channel is not registered. Is the AI Debug Probe module present at res://debug_probe and godot_ai_chat enabled?")
+		return GAC_ToolResult.fail("Error: the AI Debug Probe channel is not registered. Is the AI Debug Probe module present at res://debug_probe and godot_ai_chat enabled?")
 	var session_id: int = channel.latest_session_id()
 	if session_id < 0:
-		return ToolResult.fail("Error: no running game has an AiDebugProbe node. Launch one with ai_debug_launch.")
+		return GAC_ToolResult.fail("Error: no running game has an AiDebugProbe node. Launch one with debug_launch.")
 	
 	var hello: Dictionary = {}
 	for entry: Dictionary in channel.live_sessions():
@@ -81,7 +81,7 @@ func execute(p_args: Dictionary) -> ToolResult:
 	# bare session on an "idle" message, and that one knows nothing about the build: without this
 	# check every capability would be reported as unsupported, blaming the probe version.
 	if not bool(hello.get("probe", false)):
-		return ToolResult.fail("Error: the game's probe has not finished starting (no capability handshake yet). Give it a moment and call again.")
+		return GAC_ToolResult.fail("Error: the game's probe has not finished starting (no capability handshake yet). Give it a moment and call again.")
 	
 	var frames: int = int(p_args.get("frames", 1))
 	var unit: String = str(p_args.get("unit", "physics"))
@@ -95,7 +95,7 @@ func execute(p_args: Dictionary) -> ToolResult:
 	
 	var unsupported: Array[String] = _unsupported(payload, hello)
 	if not unsupported.is_empty():
-		return ToolResult.fail("Error: this game's probe build does not support: %s. It supports plan keys %s and watch keys %s (probe version %s)." % [
+		return GAC_ToolResult.fail("Error: this game's probe build does not support: %s. It supports plan keys %s and watch keys %s (probe version %s)." % [
 			", ".join(unsupported),
 			str(hello.get("inputs", [])),
 			str(hello.get("observes", [])),
@@ -105,16 +105,16 @@ func execute(p_args: Dictionary) -> ToolResult:
 	var timeout: float = float(p_args.get("timeout", _estimated_timeout(frames, unit)))
 	var reply: Dictionary = await channel.request(session_id, payload, timeout)
 	if reply.is_empty():
-		return ToolResult.fail(_no_reply_message(channel, session_id, timeout))
+		return GAC_ToolResult.fail(_no_reply_message(channel, session_id, timeout))
 	if not bool(reply.get("ok", false)):
 		var reason: String = str(reply.get("error", "unknown"))
 		# "already running" / "stopped advancing" are how a wedged probe answers: the step that never
 		# came back still occupies the runner, so every later request bounces off it.
 		if reason.contains("already running") or reason.contains("stopped advancing"):
-			return ToolResult.fail("Error: %s\n\n%s" % [reason, _stuck_hint()])
-		return ToolResult.fail("Error: %s" % reason)
+			return GAC_ToolResult.fail("Error: %s\n\n%s" % [reason, _stuck_hint()])
+		return GAC_ToolResult.fail("Error: %s" % reason)
 	
-	return ToolResult.ok(JSON.stringify(reply.get("result", {}), "  "))
+	return GAC_ToolResult.ok(JSON.stringify(reply.get("result", {}), "  "))
 
 
 # --- Private Functions ---
@@ -172,7 +172,7 @@ func _no_reply_message(p_channel: Variant, p_session_id: int, p_timeout: float) 
 			return ("Error: no reply from the game within %s s. A long step may simply still be running: " +
 				"call again with a larger \"timeout\".\n\n%s") % [str(p_timeout), _stuck_hint()]
 	
-	return "Error: no reply: the probe session is gone (the game was stopped or its debugger disconnected). Launch it again with ai_debug_launch."
+	return "Error: no reply: the probe session is gone (the game was stopped or its debugger disconnected). Launch it again with debug_launch."
 
 
 # The failure mode that looks like "the probe is broken" but starts on the game side: a GDScript
@@ -185,4 +185,4 @@ func _stuck_hint() -> String:
 		"blocked in that break, so the probe cannot finish a frame and later requests answer " +
 		"\"a step is already running\".\n" +
 		"Next: check read_errors for a fresh script error from this run. Fix it, or turn Ignore Error " +
-		"Breaks on, then restart the game with ai_debug_launch — a wedged session usually does not recover.")
+		"Breaks on, then restart the game with debug_launch — a wedged session usually does not recover.")

@@ -2,5 +2,5 @@
 
 [ext_resource type="Script" uid="uid://cjr06esswlj8k" path="res://debug_probe/host/host.gd" id="1_kv27d"]
 
-[node name="ProbeHost" type="Node" unique_id=336660709]
+[node name="ProbeHost" type="Node" unique_id=218285893]
 script = ExtResource("1_kv27d")

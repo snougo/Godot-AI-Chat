@@ -1,4 +1,4 @@
-extends AiTool
+extends GAC_EditorTool
 
 # Launches a scene with the AI Debug Probe injected, without touching the project.
 #
@@ -26,7 +26,7 @@ const HELLO_TIMEOUT_SECONDS: float = 15.0
 
 func _init() -> void:
 	tool_name = "debug_launch"
-	tool_description = "Run a scene with the Debug Probe injected, Use `debug_probe_step` afterwards to drive it frame by frame, Using `stop_game` to stop game."
+	tool_description = "Run a scene with the Debug Probe injected. Use `debug_probe_step` afterwards to drive it frame by frame. Use `stop_game` to stop the game."
 
 
 # --- Public Functions ---
@@ -53,20 +53,20 @@ func get_parameters_schema() -> Dictionary:
 	}
 
 
-func execute(p_args: Dictionary) -> ToolResult:
+func execute(p_args: Dictionary) -> GAC_ToolResult:
 	if not Engine.is_editor_hint():
-		return ToolResult.fail("Error: editor only tool.")
+		return GAC_ToolResult.fail("Error: editor only tool.")
 	if not ResourceLoader.exists(HOST_SCENE_PATH):
-		return ToolResult.fail("Error: the AI Debug Probe module is missing: %s not found." % HOST_SCENE_PATH)
+		return GAC_ToolResult.fail("Error: the AI Debug Probe module is missing: %s not found." % HOST_SCENE_PATH)
 
 	var scene_path: String = str(p_args.get("scene_path", ""))
 	if scene_path.is_empty():
-		return ToolResult.fail("Error: 'scene_path' is required.")
+		return GAC_ToolResult.fail("Error: 'scene_path' is required.")
 	var safety: String = validate_path_safety(scene_path)
 	if not safety.is_empty():
-		return ToolResult.fail(safety)
+		return GAC_ToolResult.fail(safety)
 	if not ResourceLoader.exists(scene_path):
-		return ToolResult.fail("Error: scene not found: %s" % scene_path)
+		return GAC_ToolResult.fail("Error: scene not found: %s" % scene_path)
 
 	var err: int = _write_host(
 		scene_path,
@@ -74,7 +74,7 @@ func execute(p_args: Dictionary) -> ToolResult:
 		float(p_args.get("auto_release_seconds", 3.0))
 	)
 	if err != OK:
-		return ToolResult.fail("Error: cannot write the host scene (%s). Is %s writable?" % [error_string(err), MODULE_DIR])
+		return GAC_ToolResult.fail("Error: cannot write the host scene (%s). Is %s writable?" % [error_string(err), MODULE_DIR])
 
 	# Only a hello arriving AFTER this moment belongs to the game we are about to start: session ids
 	# are reused across runs, and a previous game may still be alive for a moment.
@@ -82,14 +82,14 @@ func execute(p_args: Dictionary) -> ToolResult:
 	var launched_at: int = Time.get_ticks_msec()
 
 	EditorInterface.play_custom_scene(HOST_SCENE_PATH)
-	# play_custom_scene is asynchronous: without this wait the first ai_debug_probe_step would answer
+	# play_custom_scene is asynchronous: without this wait the first debug_probe_step would answer
 	# "no running game" for a game that is in fact still starting up.
 	if channel == null:
-		return ToolResult.ok("Launched `%s`, but the probe channel is not registered, so the game cannot be driven. Check that godot_ai_chat is enabled." % scene_path)
+		return GAC_ToolResult.ok("Launched `%s`, but the probe channel is not registered, so the game cannot be driven. Check that godot_ai_chat is enabled." % scene_path)
 	var hello: Dictionary = await channel.await_hello(launched_at, HELLO_TIMEOUT_SECONDS)
 	if hello.is_empty():
-		return ToolResult.ok("Launched `%s`, but no probe handshake arrived within %s s. The game may still be loading, or it failed to start: check read_output, then call ai_debug_probe_step once it is up." % [scene_path, str(HELLO_TIMEOUT_SECONDS)])
-	return ToolResult.ok("Launched with the probe injected: `%s`\nProbe version %s supports plan keys %s and watch keys %s.\nThe probe is under /root; call ai_debug_probe_step to drive it." % [
+		return GAC_ToolResult.ok("Launched `%s`, but no probe handshake arrived within %s s. The game may still be loading, or it failed to start: check read_output, then call debug_probe_step once it is up." % [scene_path, str(HELLO_TIMEOUT_SECONDS)])
+	return GAC_ToolResult.ok("Launched with the probe injected: `%s`\nProbe version %s supports plan keys %s and watch keys %s.\nThe probe is under /root; call debug_probe_step to drive it." % [
 		scene_path,
 		str(hello.get("version", "unknown")),
 		str(hello.get("inputs", [])),
