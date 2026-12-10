@@ -30,7 +30,7 @@
 ## 这边随便写点什么用来占位
 
 ```
-Context for Folder: `res://addons/godot_ai_chat`
+Context for Folder: `res://addons/godot_ai_chat_gac`
 
 Folder File Structure:
 ```
@@ -40,7 +40,7 @@ godot_ai_chat/
   ├─ configs/
   ├─ primers/
   ├─ scene/
-  ├─ scripts/
+  ├─ src/
   ├─ skills/
   ├─ THIRD_PARTY_NOTICES.md
   ├─ godot_ai_chat_export_plugin.gd

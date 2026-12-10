@@ -37,4 +37,4 @@ macOS 后端把 transient 窗口实现为 AppKit 的**附加子窗口**，并按
 | 主题不继承编辑器 | 显式 `theme = EditorInterface.get_editor_theme()`，并自铺背景 |
 | 没有 OK 按钮、没有 Esc | 自行连接 `close_requested`；Esc 用 `_unhandled_key_input` 处理 |
 
-参考实现：`scripts/ui/text_viewer_window.gd`。
+参考实现：`src/adapters/ui/text_viewer_window.gd`。

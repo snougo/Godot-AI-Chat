@@ -49,7 +49,7 @@
 
 **不加**：只经 `new()` 创建的类、纯静态类。此时用 `const Foo = preload("res://...")` 顶替，消费方写 `const Foo := preload(...)` 后用法与全局类名几乎一致（见下节），且不占用全局类名。
 
-**自查方法**：想给某类删 `class_name` 时，先在该类**自己的文件内** grep 类名 —— 命中即必须保留（`markdown_palette.gd` 的 `static func from_base() -> MarkdownPalette` 就是这种情况）。
+**自查方法**：想给某类删 `class_name` 时，先在该类**自己的文件内** grep 类名 —— 命中即必须保留（`markdown_palette.gd` 的 `static func from_base() -> GAC_MarkdownPalette` 就是这种情况）。
 
 ### `preload` 常量的能力边界
 

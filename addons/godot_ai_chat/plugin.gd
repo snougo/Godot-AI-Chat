@@ -1,13 +1,15 @@
 @tool
 extends EditorPlugin
 
+# 插件入口
+
 
 # --- Constants ---
 
 # 主场景路径
 const CHAT_HUB_SCENE_PATH: String = "res://addons/godot_ai_chat/scene/chat_hub.tscn"
 # 主 UI 控制器节点
-const AI_CHAT_UI = preload("res://addons/godot_ai_chat/scripts/ui/chat_ui.gd")
+const AI_CHAT_UI = preload("res://addons/godot_ai_chat/src/core/ui/chat_ui.gd")
 # 插件图标
 const PLUGIN_ICON: Texture2D = preload("res://addons/godot_ai_chat/theme/icons/plugin_icon.svg")
 # 导出忽略脚本
@@ -38,7 +40,7 @@ func _enter_tree() -> void:
 	# 这必须在实例化任何 UI 或逻辑脚本之前完成，以确保路径有效
 	_initialize_plugin_file_environment()
 	
-	# 提前应用日志开关：AIChatLogger 默认只开 ERROR 通道，
+	# 提前应用日志开关：GAC_Logger 默认只开 ERROR 通道，
 	# 而设置面板要到场景实例化后的 _ready 才会调用 set_flags，
 	# 若不在此处提前应用，插件首次启用时 WARN/INFO 级日志会被静默丢弃
 	_apply_log_flags()
@@ -53,7 +55,7 @@ func _enter_tree() -> void:
 	# 加载并实例化主界面
 	var scene: Resource = load(CHAT_HUB_SCENE_PATH)
 	if not scene:
-		AIChatLogger.error("[Godot AI Chat] Failed to load AIChatHub scene at: " + CHAT_HUB_SCENE_PATH)
+		GAC_Logger.error("[Godot AI Chat] Failed to load ChatHub scene at: " + CHAT_HUB_SCENE_PATH)
 		return
 	
 	_chat_hub_instance = scene.instantiate()
@@ -82,13 +84,13 @@ func _enter_tree() -> void:
 		var editor_file_system: EditorFileSystem = get_editor_interface().get_resource_filesystem()
 		chat_ui.initialize_editor_dependencies(editor_file_system)
 	else:
-		AIChatLogger.error("[Godot AI Chat] Could not find 'ChatUI' node in AIChatHub scene.")
+		GAC_Logger.error("[Godot AI Chat] Could not find 'ChatUI' node in ChatHub scene.")
 
 
 func _exit_tree() -> void:
 	if is_instance_valid(_chat_hub_instance):
 		# 安全清理：强制停止所有正在进行的网络流和 Agent 工作流
-		# 直接调用 AIChatHub 的停止逻辑，它会级联取消 AIChatNetworkManager 和 ChatBackend
+		# 直接调用 ChatHub 的停止逻辑，它会级联取消 GAC_HttpModelClient 和 AgentService
 		if _chat_hub_instance.has_method("_on_stop_requested"):
 			_chat_hub_instance._on_stop_requested()
 		
@@ -101,10 +103,10 @@ func _exit_tree() -> void:
 			remove_dock(_godot_ai_chat_dock)
 			_godot_ai_chat_dock.queue_free()
 			# 统一释放仍在运行的 Skill Agent（它们挂在编辑器 root 上，不随 Dock 释放）
-			AIChatSkillAgentOrchestrator.cancel_all()
+			GAC_SkillAgentOrchestrator.cancel_all()
 			_godot_ai_chat_dock = null
 	
-	# 注意：ToolRegistry 是静态的，不需要显式清理，
+	# 注意：GAC_ToolRegistry 是静态的，不需要显式清理，
 	# 重新启用插件时会覆盖注册，这是安全的。
 	
 	_unregister_probe_channel()
@@ -114,7 +116,7 @@ func _exit_tree() -> void:
 		remove_export_plugin(_export_plugin)
 		_export_plugin = null
 	
-	AIChatLogger.info("[Godot AI Chat] Plugin disabled.")
+	GAC_Logger.info("[Godot AI Chat] Plugin disabled.")
 
 
 # --- Private Functions ---
@@ -123,42 +125,42 @@ func _exit_tree() -> void:
 func _initialize_plugin_file_environment() -> void:
 	# 确保插件配置文件存在
 	# 如果不存在则创建
-	if not FileAccess.file_exists(PluginPaths.SETTINGS_PATH):
-		# ToolBox.get_plugin_settings() 内部会创建对应的文件夹和默认的插件设置文件并调用 update_file
-		ToolBox.get_plugin_settings() # 这会创建默认文件
-		AIChatLogger.info("[Godot AI Chat] Settings file not found, creating default...")
+	if not FileAccess.file_exists(GAC_PluginPaths.SETTINGS_PATH):
+		# GAC_ToolBox.get_plugin_settings() 内部会创建对应的文件夹和默认的插件设置文件并调用 update_file
+		GAC_ToolBox.get_plugin_settings() # 这会创建默认文件
+		GAC_Logger.info("[Godot AI Chat] Settings file not found, creating default...")
 	
 	# 确保对话存档目录存在
-	if not DirAccess.dir_exists_absolute(PluginPaths.SESSION_DIR):
-		DirAccess.make_dir_recursive_absolute(PluginPaths.SESSION_DIR)
+	if not DirAccess.dir_exists_absolute(GAC_PluginPaths.SESSION_DIR):
+		DirAccess.make_dir_recursive_absolute(GAC_PluginPaths.SESSION_DIR)
 		# 临时workaround代码，等到 https://github.com/godotengine/godot/issues/123650 这个issue修复后可移除
 		await get_tree().create_timer(5.0).timeout
 		
 		var editor_file_system: EditorFileSystem = get_editor_interface().get_resource_filesystem()
 		editor_file_system.scan()
-		AIChatLogger.info("[Godot AI Chat] Initializing plugin file environment (First Run Scan)...")
+		GAC_Logger.info("[Godot AI Chat] Initializing plugin file environment (First Run Scan)...")
 
 
-# 从插件设置中读取日志位掩码并立即应用到 AIChatLogger
+# 从插件设置中读取日志位掩码并立即应用到 GAC_Logger
 # 设置面板的 UI 初始化晚于探针注册，这里提前应用可避免早期日志被默认开关吞掉
 func _apply_log_flags() -> void:
-	var plugin_settings: PluginSettingsConfig = ToolBox.get_plugin_settings()
+	var plugin_settings: GAC_PluginSettingsConfig = GAC_ToolBox.get_plugin_settings()
 	if plugin_settings == null:
 		return
 	
-	AIChatLogger.set_flags(plugin_settings.log_flags)
+	GAC_Logger.set_flags(plugin_settings.log_flags)
 
 
 # 注册 AI Debug Probe 的调试器通道：游戏侧探针（res://debug_probe/）靠它收发消息
 # 该模块属于可选依赖：未安装或加载失败时只记录日志并跳过，不影响插件其余功能
 func _register_probe_channel() -> void:
 	if not ResourceLoader.exists(PROBE_CHANNEL_SCRIPT_PATH):
-		AIChatLogger.warn("[Godot AI Chat] Debug Probe module not found, Please get the module from https://github.com/snougo/Godot-AI-Chat and Enable plugin again.")
+		GAC_Logger.warn("[Godot AI Chat] Debug Probe module not found, Please get the module from https://github.com/snougo/Godot-AI-Chat and Enable plugin again.")
 		return
 	
 	_probe_channel_script = load(PROBE_CHANNEL_SCRIPT_PATH) as Script
 	if _probe_channel_script == null:
-		AIChatLogger.warn("[Godot AI Chat] Failed to load probe channel script: " + PROBE_CHANNEL_SCRIPT_PATH)
+		GAC_Logger.warn("[Godot AI Chat] Failed to load probe channel script: " + PROBE_CHANNEL_SCRIPT_PATH)
 		return
 	
 	var channel: EditorDebuggerPlugin = _probe_channel_script.new() as EditorDebuggerPlugin
@@ -166,7 +168,7 @@ func _register_probe_channel() -> void:
 		# new() 返回 null 通常意味着脚本编译失败（最常见原因：它 preload 的文件被移动或删除），
 		# 而不是类型不符。不要改用 Script.can_instantiate() 判断——它表示"当前是否已就绪可实例化"，
 		# 编辑器里刚 load() 的正常脚本也会返回 false。
-		AIChatLogger.warn("[Godot AI Chat] Probe channel script failed to compile or is not an EditorDebuggerPlugin, skipped: " + PROBE_CHANNEL_SCRIPT_PATH)
+		GAC_Logger.warn("[Godot AI Chat] Probe channel script failed to compile or is not an EditorDebuggerPlugin, skipped: " + PROBE_CHANNEL_SCRIPT_PATH)
 		_probe_channel_script = null
 		return
 	

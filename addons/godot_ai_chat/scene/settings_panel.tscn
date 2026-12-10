@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://yhavhbc6hmeu"]
+[gd_scene format=3 uid="uid://brjwtw206uovn"]
 
-[ext_resource type="Script" uid="uid://dlkxbpvddb1rw" path="res://addons/godot_ai_chat/scripts/ui/settings_panel.gd" id="1_1lswa"]
+[ext_resource type="Script" uid="uid://bxkuwth8kh4uj" path="res://addons/godot_ai_chat/src/core/ui/settings_panel.gd" id="1_1lswa"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_vnbbj"]
 bg_color = Color(0.15178573, 0.15178573, 0.15178573, 1)
@@ -55,20 +55,6 @@ text_overrun_behavior = 1
 layout_mode = 2
 size_flags_horizontal = 3
 text_overrun_behavior = 1
-selected = 0
-item_count = 6
-popup/item_0/text = "OpenAI-ChatCompletions"
-popup/item_0/id = 0
-popup/item_1/text = "OpenAI-Responses"
-popup/item_1/id = 1
-popup/item_2/text = "OpenCode Go"
-popup/item_2/id = 2
-popup/item_3/text = "ZhipuAI"
-popup/item_3/id = 3
-popup/item_4/text = "Google Gemini"
-popup/item_4/id = 4
-popup/item_5/text = "Anthropic-Compatible"
-popup/item_5/id = 5
 
 [node name="BaseUrl" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=242663543]
 layout_mode = 2
@@ -224,19 +210,16 @@ text = "Debug"
 [node name="InfoCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=1307547580]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Info"
 
 [node name="WarnCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=432740919]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Warn"
 
 [node name="ErrorCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=1501342115]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Error"
 
 [node name="SystemPromptLabel" type="Label" parent="Panel/MarginContainer/VBoxContainer" unique_id=686488560]

@@ -1,8 +1,7 @@
-[gd_resource type="Resource" script_class="MainAgentToolConfig" format=3 uid="uid://dj3jh7wsvn5y1"]
+[gd_resource type="Resource" script_class="GAC_MainAgentToolConfig" format=3 uid="uid://dj3jh7wsvn5y1"]
 
-[ext_resource type="Script" uid="uid://b8w3xqvojloej" path="res://addons/godot_ai_chat/scripts/custom_data/main_agent_tool_config.gd" id="1_4h3nd"]
+[ext_resource type="Script" uid="uid://dtom3i6e43x30" path="res://addons/godot_ai_chat/src/custom_data/config/main_agent_tool_config.gd" id="1_4h3nd"]
 
 [resource]
 script = ExtResource("1_4h3nd")
-tool_scripts = Array[String](["uid://vt4ggs62k5lq", "uid://tes1yrb0wb8b", "uid://4as74s0j74i6", "uid://cw5xgoi1irsaw", "uid://dg6qbnpcuk2g3", "uid://bveh71vt8erps", "uid://qpajvkxkg2r0", "uid://bvjcwmi8hjk2k", "uid://ctq7o6yli47nb", "uid://c3hoeabvdc50e", "uid://4ywcvyomhkfq", "uid://drgkihr2tfy50", "uid://bmwxtw1o3sogr", "uid://bceuw80jx3op4"])
-metadata/_custom_type_script = "uid://b8w3xqvojloej"
+tool_scripts = Array[String](["uid://t57fyoebk5x2", "uid://chj6emocvydni", "uid://c72g38edw01t2", "uid://b5o8vrvo3s5vy", "uid://ujbfyiljk3xr", "uid://d326lrypl6qnf", "uid://bo2jptb8dh0lf", "uid://gnjkt4tdi3dh", "uid://71ehks6a2clq", "uid://6ashpgdvdjn5", "uid://c3b0egv3oobp0", "uid://bojxbotkycxnx", "uid://cldpj3j0cu5v3", "uid://bjh7rwfamli6r", "uid://21iafmlnfos1", "uid://ppmhsn8q00tg", "uid://ceg1audjki1hh", "uid://dfvthqwmdtjoa", "uid://dq2gejykxg7yy"])
