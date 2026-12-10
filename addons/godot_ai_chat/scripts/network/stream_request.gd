@@ -420,7 +420,7 @@ func _thread_task() -> void:
 				_incoming_byte_buffer.clear()
 				_incoming_text_buffer += new_text
 				
-				if parser_type == BaseLLMProvider.StreamParserType.SSE or parser_type == BaseLLMProvider.StreamParserType.LOCAL_SSE:
+				if parser_type == BaseLLMProvider.StreamParserType.SSE:
 					_process_sse_buffer()
 				elif parser_type == BaseLLMProvider.StreamParserType.JSON_LIST:
 					_process_json_list_buffer()
@@ -436,7 +436,7 @@ func _thread_task() -> void:
 	
 	# 处理流结束时可能残留在文本缓冲区的最后一行（部分服务端在最后一个事件后不补换行即关闭流）
 	if not _incoming_text_buffer.strip_edges().is_empty():
-		if parser_type == BaseLLMProvider.StreamParserType.SSE or parser_type == BaseLLMProvider.StreamParserType.LOCAL_SSE:
+		if parser_type == BaseLLMProvider.StreamParserType.SSE:
 			_incoming_text_buffer += "\n"
 			_process_sse_buffer()
 		elif parser_type == BaseLLMProvider.StreamParserType.JSON_LIST:

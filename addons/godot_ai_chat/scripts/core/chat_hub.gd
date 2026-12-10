@@ -256,7 +256,7 @@ func _on_user_send_message(p_text: String) -> void:
 	
 	var settings: PluginSettingsConfig = ToolBox.get_plugin_settings()
 	
-	# 同时确保 Sub-Agent 配置文件存在（与压缩配置同一时机创建）
+	# 同时确保 Skill Agent 配置文件存在（与压缩配置同一时机创建）
 	SkillAgentConfig.get_config()
 	
 	# 只有轮次达到阈值时才读取压缩配置：
@@ -308,20 +308,6 @@ func _on_user_queue_input(p_text: String) -> void:
 		return
 	
 	_chat_ui.clear_user_input()
-
-
-#func _on_stream_chunk(p_chunk: Dictionary) -> void:
-	# 由状态机守卫统一裁决：
-	# WAITING_RESPONSE 会自动跃迁到 STREAMING；STOPPING 等状态下直接返回 false 丢弃残留 chunk
-	#if not _agent_orchestrator.notify_stream_chunk_received():
-	#	return
-	
-	# 必须使用发起本轮流式请求的那个 Provider 实例，而非可能已被重建的 current_provider
-	#var provider: BaseLLMProvider = _network_manager.streaming_provider
-	#if provider == null:
-	#	return
-	
-	#_current_chat_window.handle_stream_chunk(p_chunk, provider)
 
 
 func _on_stream_delta(p_delta: LLMStreamDelta) -> void:

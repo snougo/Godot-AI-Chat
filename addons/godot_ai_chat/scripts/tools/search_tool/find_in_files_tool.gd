@@ -1,27 +1,22 @@
 extends AiTool
 
-# 统一搜索工具：一个入口，两种模式。
+# 项目文本内容搜索工具。
 #
-# mode = "text"（默认）：
-#   在指定文件夹的文本文件中查找某段内容（符号、字符串、资源路径等）的所有出现位置。
-#   返回 文件路径 + 行号 + 该行内容，用于引用定位、重构影响分析、代码审计。
-#   - 大小写敏感：贴合"已知拼写准确定位"的调用前提；大小写不符由零命中时的宽松扫描提示兜底。
-#   - 边界检查只作用于搜索串首/尾本身是标识符字符的那一侧：
-#     `get_node(`、`.new(`、`"res://a.gd"` 这类以符号收尾的片段，不会因为前一个字符是标识符字符被误判。
-#   - 下划线相邻的命中（`get_node` 之于 `get_node_or_null`）归为 `ext` 命中：
-#     默认汇报但显式标注，既不吞掉前缀类搜索，也不会被当成精确引用。
-#   - 行内容按 MAX_LINE_CHARS 截断，超出以 "…" 结尾。
-#     行内容是**单行视图**：配合 `ext` / `comment` / `string` 标记可以判断"这一行是什么性质"，
-#     但跨行上下文（该行是否在函数体内、是否落在块注释中间）仍需 read_file 确认。
-#
-# mode = "doc"：
-#   搜索本地 Godot 离线文档（未指定 path 时用 res://godot_doc）。
-#   优先匹配文档标题（文件名），标题零命中的关键词才落到正文匹配。
-#   只扫文档格式（md / txt），不扫脚本等格式。
-#   只返回文档路径，不返回行号与内容 —— 拿到路径后必须 read_file 才能判断内容是否相关。
+# 在指定文件夹的文本文件中查找某段内容（符号、字符串、资源路径等）的所有出现位置。
+# 返回 文件路径 + 行号 + 该行内容，用于引用定位、重构影响分析、代码审计。
+# - 只搜项目文件；本地 Godot API 文档请用 search_godot_docs。
+# - 大小写敏感：贴合"已知拼写准确定位"的调用前提；大小写不符由零命中时的宽松扫描提示兜底。
+# - 边界检查只作用于搜索串首/尾本身是标识符字符的那一侧：
+#   `get_node(`、`.new(`、`"res://a.gd"` 这类以符号收尾的片段，不会因为前一个字符是标识符字符被误判。
+# - 下划线相邻的命中（`get_node` 之于 `get_node_or_null`）归为 `ext` 命中：
+#   默认汇报但显式标注，既不吞掉前缀类搜索，也不会被当成精确引用。
+# - 行内容按 MAX_LINE_CHARS 截断，超出以 "…" 结尾。
+#   行内容是**单行视图**：配合 `ext` / `comment` / `string` 标记可以判断"这一行是什么性质"，
+#   但跨行上下文（该行是否在函数体内、是否落在块注释中间）仍需 read_file 确认。
+# - path 必须是文件夹。目标是单个文件时本工具无法胜任，读取单文件请用 read_file。
 #
 # 所有降级路径（文件过大跳过 / 二进制跳过 / 扩展名被拒 / 文件数触顶 / 结果数触顶 /
-# 宽松扫描受限 / 文档正文扫描受限）都会在输出首行以 [PARTIAL] 标注，
+# 宽松扫描受限）都会在输出首行以 [PARTIAL] 标注，
 # 避免 AI 把"没扫到的范围"误判成"没有引用"。
 
 
@@ -65,34 +60,12 @@ const CTX_NONE: int = 0
 const CTX_COMMENT: int = 1
 const CTX_STRING: int = 2
 
-# 搜索模式
-const MODE_TEXT: String = "text"
-const MODE_DOC: String = "doc"
-
-# 本地 Godot 离线文档根目录（mode=doc 且未指定 path 时使用）
-const LOCAL_DOC_PATH: String = "res://godot_doc"
-
-# 离线文档转换工具仓库地址（文档缺失时提示用户使用）
-const DOC_CONVERSION_REPO_URL: String = "https://github.com/snougo/Godot-Doc-Conversion-Utils"
-
-# 文档模式参与搜索的扩展名：只扫文档格式，不扫脚本等格式
-const DOC_EXTENSIONS: Array[String] = ["md", "txt"]
-
-# 单个关键词最多展示的标题匹配条数
-const MAX_TITLE_RESULTS_PER_KEYWORD: int = 20
-
-# 文档正文扫描的文件数上限（标题零命中时才触发，防止 classes/ 上千文档全量扫描）
-const DOC_CONTENT_MAX_FILES: int = 300
-
-# 文档正文匹配的文件数上限（触顶时输出告警）
-const DOC_CONTENT_MAX_RESULTS: int = 100
-
 
 # --- Built-in Functions ---
 
 func _init() -> void:
-	tool_name = "search_in_files"
-	tool_description = "Searches local content: a project folder's text files (mode=\"text\", returns paths + line numbers + line contents), or the local Godot offline docs (mode=\"doc\", returns document paths only)."
+	tool_name = "find_in_files"
+	tool_description = "Finds files in the given folder for a single line string and returns the matched line numbers and line contents."
 
 
 # --- Public Functions ---
@@ -103,24 +76,19 @@ func get_parameters_schema() -> Dictionary:
 		"properties": {
 			"search": {
 				"type": "string",
-				"description": "mode=\"text\": exact symbol or snippet to find. Case-sensitive, single line; hits inside longer identifiers are tagged `ext`. mode=\"doc\": one or more keywords, case-insensitive, separated by spaces or commas; each keyword is searched separately."
+				"description": "Exact symbol or snippet to find; case-sensitive, single line."
 			},
 			"path": {
 				"type": "string",
-				"description": "The full path of target folder to search. Scanned recursively. Required when mode=\"text\". Defaults to `res://godot_doc` when mode=\"doc\"."
-			},
-			"mode": {
-				"type": "string",
-				"enum": ["text", "doc"],
-				"description": "What to search. \"text\" (default): contents of text files in `path`. \"doc\": the local Godot offline documentation — document titles first, then document bodies."
+				"description": "Folder to search, never a single file path (a file path always fails)."
 			},
 			"extensions": {
 				"type": "array",
 				"items": { "type": "string" },
-				"description": "mode=\"text\" only. Text-based file extensions to scan, support: gd, gdshader, glsl, cfg, md. Default: gd. Ignored in mode=\"doc\"."
+				"description": "Files to scan: gd, gdshader, glsl, cfg, md. Default: gd."
 			}
 		},
-		"required": ["search"]
+		"required": ["search", "path"]
 	}
 
 
@@ -129,33 +97,24 @@ func execute(p_args: Dictionary) -> ToolResult:
 	if search.is_empty():
 		return ToolResult.fail("Missing parameter: search")
 	
-	var mode: String = str(p_args.get("mode", MODE_TEXT)).strip_edges().to_lower()
-	if mode == MODE_DOC:
-		return _execute_doc_mode(p_args, search)
-	if mode != MODE_TEXT:
-		return ToolResult.fail("Error: Unsupported mode `%s`. Use \"text\" or \"doc\"." % mode)
-	
-	return _execute_text_mode(p_args, search)
-
-
-# --- Private Functions: Dispatch ---
-
-# mode = "text"：在指定文件夹的文本文件中检索内容
-func _execute_text_mode(p_args: Dictionary, p_search: String) -> ToolResult:
 	var path: String = str(p_args.get("path", "")).strip_edges()
 	
 	# --- 参数校验 ---
 	if path.is_empty():
-		return ToolResult.fail("Missing parameter: path (required when mode=\"text\").")
+		return ToolResult.fail("Missing parameter: path.")
 	if not path.begins_with("res://"):
 		return ToolResult.fail("Error: Path must start with 'res://'.")
 	if ".." in path:
 		return ToolResult.fail("Error: Path traversal ('..') is not allowed.")
 	if not DirAccess.dir_exists_absolute(path):
+		# 明确指出"不能传文件路径"：AI 偶尔会用单文件路径来表达"只搜这个文件"，
+		# 若只报 "Folder not found"，它很可能改去猜目录结构或认为自己猜错了路径
+		if FileAccess.file_exists(path):
+			return ToolResult.fail("Error: `path` is a file, not a folder: %s\nThis tool searches a folder recursively and cannot target a single file. Use `read_file` on that path instead — optionally with `start_line` / `line_count`." % path)
 		return ToolResult.fail("Error: Folder not found: " + path)
 	# schema 声明 single-line only，这里必须实际兜住，否则跨行 search 会命中但行号只记起始行
-	if "\n" in p_search or "\r" in p_search:
-		return ToolResult.fail("Error: `search` must be a single line in mode=\"text\".")
+	if "\n" in search or "\r" in search:
+		return ToolResult.fail("Error: `search` must be a single line.")
 	
 	var ext_result: Dictionary = _resolve_extensions(p_args.get("extensions"))
 	var extensions: Array[String] = ext_result["extensions"]
@@ -187,7 +146,7 @@ func _execute_text_mode(p_args: Dictionary, p_search: String) -> ToolResult:
 		if budget <= 0:
 			break
 		
-		var scan: Dictionary = _scan_file(file_path, p_search, budget)
+		var scan: Dictionary = _scan_file(file_path, search, budget)
 		
 		if scan["skipped"]:
 			skipped_large += 1
@@ -228,7 +187,7 @@ func _execute_text_mode(p_args: Dictionary, p_search: String) -> ToolResult:
 	var parts: PackedStringArray = PackedStringArray()
 	if is_partial:
 		parts.append("[PARTIAL] This folder was not searched in full — the [WARN] lines below say which parts were skipped. Do not read it as \"no other matches\".\n\n")
-	parts.append("Search result for \"%s\" in `%s`:\n" % [_truncate(p_search), path])
+	parts.append("Search result for \"%s\" in `%s`:\n" % [_truncate(search), path])
 	parts.append("  Scanned: %d files (%s) | Mode: case-sensitive, boundary-aware\n" % [all_files.size(), ", ".join(extensions)])
 	parts.append("  Matches: %d files, %d lines (strict %d / ext %d)\n" % [match_files.size(), total_match_lines, strict_lines, ext_lines])
 	
@@ -248,9 +207,9 @@ func _execute_text_mode(p_args: Dictionary, p_search: String) -> ToolResult:
 	
 	if match_files.is_empty():
 		parts.append("\n── No matches found ──\n")
-		var relaxed: Dictionary = _relaxed_scan(all_files, p_search)
+		var relaxed: Dictionary = _relaxed_scan(all_files, search)
 		if relaxed["sub_lines"] > 0:
-			parts.append("  [HINT] %d line(s) in %d file(s) contain \"%s\" only as a substring of a longer identifier.\n" % [relaxed["sub_lines"], relaxed["sub_files"], _truncate(p_search)])
+			parts.append("  [HINT] %d line(s) in %d file(s) contain \"%s\" only as a substring of a longer identifier.\n" % [relaxed["sub_lines"], relaxed["sub_files"], _truncate(search)])
 			if not relaxed["samples"].is_empty():
 				parts.append("         e.g. %s\n" % ", ".join(relaxed["samples"]))
 		elif relaxed["ci_lines"] > 0:
@@ -273,83 +232,12 @@ func _execute_text_mode(p_args: Dictionary, p_search: String) -> ToolResult:
 			parts.append("  Line %d%s: %s\n" % [hit["line"], _format_flags(hit), hit["text"]])
 		parts.append("\n")
 	
-	AIChatLogger.debug("[search_in_files] \"%s\" in %s (%s) -> %d file(s), %d line(s) (%d ext)" % [_truncate(p_search), path, ", ".join(extensions), match_files.size(), total_match_lines, ext_lines])
+	AIChatLogger.debug("[search_in_files] \"%s\" in %s (%s) -> %d file(s), %d line(s) (%d ext)" % [_truncate(search), path, ", ".join(extensions), match_files.size(), total_match_lines, ext_lines])
 	
 	return ToolResult.ok("".join(parts))
 
 
-# mode = "doc"：搜索本地离线文档，标题优先，正文兜底，只返回文档路径
-func _execute_doc_mode(p_args: Dictionary, p_search: String) -> ToolResult:
-	var keywords: PackedStringArray = _parse_keywords(p_search)
-	if keywords.is_empty():
-		return ToolResult.fail("Error: Keywords cannot be empty.")
-	
-	var path: String = str(p_args.get("path", "")).strip_edges()
-	if path.is_empty():
-		path = LOCAL_DOC_PATH
-	if not path.begins_with("res://"):
-		return ToolResult.fail("Error: Path must start with 'res://'.")
-	if ".." in path:
-		return ToolResult.fail("Error: Path traversal ('..') is not allowed.")
-	
-	# 收集本地文档；目录不存在或为空时区分两种情况分别告知
-	var doc_files: Array[String] = []
-	_collect_doc_files(path, doc_files)
-	doc_files.sort()
-	if doc_files.is_empty():
-		if path == LOCAL_DOC_PATH:
-			return ToolResult.fail(_build_missing_docs_message())
-		return ToolResult.fail("Error: No document (%s) found in: %s" % [", ".join(DOC_EXTENSIONS), path])
-	
-	var sections: PackedStringArray = PackedStringArray()
-	var warns: PackedStringArray = PackedStringArray()
-	var is_partial: bool = false
-	var has_any_match: bool = false
-	
-	for kw in keywords:
-		# 第一级：标题匹配。命中即止，不再为同一关键词扫正文（省掉几乎全部 IO，也避免正文噪音）
-		var title_matches: Array[String] = _search_doc_titles(doc_files, kw)
-		if not title_matches.is_empty():
-			has_any_match = true
-			sections.append(_format_title_matches(kw, title_matches))
-			continue
-		
-		# 第二级：正文匹配。只收集命中文件的路径，不统计行号
-		var content_result: Dictionary = _search_doc_contents(doc_files, kw)
-		var content_paths: Array[String] = content_result["paths"]
-		if not content_paths.is_empty():
-			has_any_match = true
-		
-		if content_result["limited"]:
-			is_partial = true
-			warns.append("  [WARN] Body scan for `%s` covered only %d of %d documents (title-related ones first). Narrow `path` or use a more specific keyword.\n" % [kw, content_result["scanned"], doc_files.size()])
-		if content_result["hit_limit"]:
-			is_partial = true
-			warns.append("  [WARN] Body match limit reached (%d documents) for `%s`; more documents may match.\n" % [DOC_CONTENT_MAX_RESULTS, kw])
-		
-		sections.append(_format_content_matches(kw, content_paths))
-	
-	if p_args.has("extensions"):
-		warns.append("  [WARN] `extensions` is ignored in mode=\"doc\"; document formats searched: %s.\n" % ", ".join(DOC_EXTENSIONS))
-	
-	var parts: PackedStringArray = PackedStringArray()
-	if is_partial:
-		parts.append("[PARTIAL] Not every document was body-scanned — see the [WARN] lines below. A keyword listed as \"no match\" may still appear in an unscanned document.")
-	
-	parts.append("Local docs: `%s` (%d documents)" % [path, doc_files.size()])
-	if not warns.is_empty():
-		parts.append("".join(warns).rstrip("\n"))
-	
-	parts.append("\n\n".join(sections))
-	if has_any_match:
-		parts.append("Use `read_file` on a matched path to read the content.")
-	else:
-		parts.append("No document matched. Titles are matched first, then document bodies (document formats only, never script sources). Try a shorter keyword, or use `search_web` / `fetch_web_content` for online docs.")
-	
-	return ToolResult.ok("\n\n".join(parts))
-
-
-# --- Private Functions: Text Mode ---
+# --- Private Functions ---
 
 # 解析 extensions 参数：统一小写、剥离 "*" 与 "." 前缀、去重，并剔除白名单外的项
 # [return] {extensions: Array[String], rejected: Array[String]}
@@ -759,208 +647,3 @@ func _truncate(p_text: String, p_max_len: int = 60) -> String:
 	if p_text.length() <= p_max_len:
 		return p_text
 	return p_text.substr(0, p_max_len) + "..."
-
-
-# --- Private Functions: Doc Mode ---
-
-# 解析关键词：支持数组或字符串（以空格/逗号分隔），并过滤空项
-func _parse_keywords(p_keyword_input: Variant) -> PackedStringArray:
-	var result: PackedStringArray = []
-	
-	if p_keyword_input is Array:
-		for i in p_keyword_input:
-			var item: String = str(i).strip_edges()
-			if not item.is_empty():
-				result.append(item)
-	else:
-		var parts: PackedStringArray = str(p_keyword_input).replace(",", " ").split(" ", false)
-		for p in parts:
-			var item: String = p.strip_edges()
-			if not item.is_empty():
-				result.append(item)
-	
-	return result
-
-
-# 递归收集指定扩展名的文档文件（跳过隐藏文件/目录）
-func _collect_doc_files(p_dir_path: String, p_result: Array[String]) -> void:
-	var dir: DirAccess = DirAccess.open(p_dir_path)
-	if dir == null:
-		return
-	
-	dir.list_dir_begin()
-	var file_name: String = dir.get_next()
-	
-	while not file_name.is_empty():
-		# 跳过 "." / ".." 以及隐藏文件/目录
-		if file_name.begins_with("."):
-			file_name = dir.get_next()
-			continue
-		
-		var full_path: String = p_dir_path.path_join(file_name)
-		if dir.current_is_dir():
-			_collect_doc_files(full_path, p_result)
-		elif DOC_EXTENSIONS.has(file_name.get_extension().to_lower()):
-			p_result.append(full_path)
-		
-		file_name = dir.get_next()
-	
-	dir.list_dir_end()
-
-
-# 关键词归一化：仅转小写并去除首尾空白
-func _normalize_keyword(p_keyword: String) -> String:
-	return p_keyword.to_lower().strip_edges()
-
-
-# 对文档列表做标题模糊匹配，返回按匹配优先级排序的路径
-# 优先级：全等 > 前缀 > 包含 > 路径包含
-# `Class.member` 回退：完整关键词无命中时，只用 `.` 前的类名再试一次
-func _search_doc_titles(p_doc_files: Array[String], p_keyword: String) -> Array[String]:
-	var keyword: String = _normalize_keyword(p_keyword)
-	if keyword.is_empty():
-		return []
-	
-	var matches: Array[String] = _match_titles(p_doc_files, keyword)
-	
-	if matches.is_empty() and "." in keyword:
-		matches = _match_titles(p_doc_files, keyword.get_slice(".", 0).strip_edges())
-	
-	return matches
-
-
-# 单次标题匹配，不做任何关键词截断/回退
-func _match_titles(p_doc_files: Array[String], p_keyword: String) -> Array[String]:
-	var keyword: String = p_keyword.to_lower().strip_edges()
-	if keyword.is_empty():
-		return []
-	
-	var keyword_compact: String = _strip_separators(keyword)
-	
-	var exact: Array[String] = []
-	var prefix: Array[String] = []
-	var contains: Array[String] = []
-	var path_hit: Array[String] = []
-	
-	for doc_path in p_doc_files:
-		var title: String = _extract_doc_title(doc_path)
-		var title_compact: String = _strip_separators(title)
-		
-		if title == keyword or title_compact == keyword_compact:
-			exact.append(doc_path)
-		elif title.begins_with(keyword) or title_compact.begins_with(keyword_compact):
-			prefix.append(doc_path)
-		elif keyword in title or (keyword_compact.length() >= 3 and keyword_compact in title_compact):
-			contains.append(doc_path)
-		elif keyword in doc_path.to_lower():
-			path_hit.append(doc_path)
-	
-	var result: Array[String] = []
-	result.append_array(exact)
-	result.append_array(prefix)
-	result.append_array(contains)
-	result.append_array(path_hit)
-	return result
-
-
-# 在文档正文中做大小写不敏感的子串匹配，只收集命中文件的路径（不统计行号）
-# 标题与关键词相关的文档优先扫描：概念性提问的命中更容易集中在这类文档里
-# [return] {paths: Array[String], scanned: int, limited: bool, hit_limit: bool}
-func _search_doc_contents(p_doc_files: Array[String], p_keyword: String) -> Dictionary:
-	var needle: String = _normalize_keyword(p_keyword)
-	
-	var paths: Array[String] = []
-	var scanned: int = 0
-	var hit_limit: bool = false
-	
-	if needle.is_empty():
-		return {"paths": paths, "scanned": scanned, "limited": false, "hit_limit": hit_limit}
-	
-	var prioritized: Array[String] = []
-	var rest: Array[String] = []
-	for doc_path in p_doc_files:
-		if needle in _extract_doc_title(doc_path):
-			prioritized.append(doc_path)
-		else:
-			rest.append(doc_path)
-	prioritized.append_array(rest)
-	
-	var limit: int = mini(prioritized.size(), DOC_CONTENT_MAX_FILES)
-	for i in range(limit):
-		if paths.size() >= DOC_CONTENT_MAX_RESULTS:
-			hit_limit = true
-			break
-		
-		var read_result: Dictionary = _read_text_file(prioritized[i])
-		scanned += 1
-		if not read_result["readable"]:
-			continue
-		if needle in String(read_result["content"]).to_lower():
-			paths.append(prioritized[i])
-	
-	return {
-		"paths": paths,
-		"scanned": scanned,
-		"limited": prioritized.size() > DOC_CONTENT_MAX_FILES,
-		"hit_limit": hit_limit,
-	}
-
-
-# 提取文档标题：文件名去扩展名、转小写、去掉 `class_` 前缀
-func _extract_doc_title(p_path: String) -> String:
-	return p_path.get_file().get_basename().to_lower().trim_prefix("class_")
-
-
-# 去除分隔符，用于忽略下划线/连字符/空格的差异（如 `input_event` 与 `inputevent`）
-func _strip_separators(p_text: String) -> String:
-	return p_text.replace("_", "").replace("-", "").replace(" ", "")
-
-
-# 格式化标题匹配结果（只列路径）
-func _format_title_matches(p_keyword: String, p_matches: Array[String]) -> String:
-	var lines: PackedStringArray = PackedStringArray()
-	lines.append("## `%s` — %d title match(es)" % [p_keyword, p_matches.size()])
-	
-	var limit: int = mini(p_matches.size(), MAX_TITLE_RESULTS_PER_KEYWORD)
-	for i in range(limit):
-		lines.append("- `%s`" % p_matches[i])
-	if p_matches.size() > limit:
-		lines.append("- ... (%d more)" % (p_matches.size() - limit))
-	
-	return "\n".join(lines)
-
-
-# 格式化正文匹配结果（只列路径，不含行号与内容）
-func _format_content_matches(p_keyword: String, p_paths: Array[String]) -> String:
-	var lines: PackedStringArray = PackedStringArray()
-	if p_paths.is_empty():
-		lines.append("## `%s` — no title or body match" % p_keyword)
-		return "\n".join(lines)
-	
-	lines.append("## `%s` — %d body match(es)" % [p_keyword, p_paths.size()])
-	for doc_path in p_paths:
-		lines.append("- `%s`" % doc_path)
-	
-	return "\n".join(lines)
-
-
-# 构建「本地文档缺失/为空」的提示信息
-func _build_missing_docs_message() -> String:
-	var reason: String = "does not exist"
-	if DirAccess.dir_exists_absolute(LOCAL_DOC_PATH):
-		reason = "exists but contains no document"
-	
-	var lines: PackedStringArray = PackedStringArray()
-	lines.append("Local Godot documentation unavailable: `%s` %s." % [LOCAL_DOC_PATH, reason])
-	lines.append("mode=\"doc\" searches that folder only, so the search could not be performed.")
-	lines.append("")
-	lines.append("**How to enable it:**")
-	lines.append("1. Download the offline HTML documentation matching your Godot version (from the official Godot docs website, \"Offline documentation\" → HTML).")
-	lines.append("2. Convert it to Markdown with `%s`:" % DOC_CONVERSION_REPO_URL)
-	lines.append("   - `html2md_for_godot_doc.py` — Sphinx HTML → Markdown, keeps the original folder structure.")
-	lines.append("   - `clean_md_files.py` — removes redundant anchor links, `.html` links, images and page footers.")
-	lines.append("3. Copy the converted Markdown tree into the project as `%s/` (keep the subfolders, e.g. `classes/`)." % LOCAL_DOC_PATH)
-	lines.append("")
-	lines.append("Until then, use `search_web` / `fetch_web_content` to look up Godot API documentation online.")
-	
-	return "\n".join(lines)

@@ -41,6 +41,7 @@ static func _get_default_tool_scripts() -> Array[String]:
 		PluginPaths.TOOL_DIR + "file_tool/read_file_tool.gd",
 		PluginPaths.TOOL_DIR + "folder_tool/list_folder_tool.gd",
 		PluginPaths.TOOL_DIR + "folder_tool/check_readonly_zone_tool.gd",
-		PluginPaths.TOOL_DIR + "search_tool/search_in_files_tool.gd",
+		PluginPaths.TOOL_DIR + "search_tool/find_in_files_tool.gd",
+		PluginPaths.TOOL_DIR + "search_tool/search_godot_docs_tool.gd",
 		PluginPaths.TOOL_DIR + "search_tool/search_web_tool.gd",
 	]

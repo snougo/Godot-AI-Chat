@@ -81,7 +81,7 @@ func parse_model_list_response(p_body_bytes: PackedByteArray) -> Array[String]:
 	
 	# 如果解析失败或列表为空，返回空数组（而非包含空字符串的数组）
 	if list.is_empty():
-		push_warning("[AnthropicAI]: No models found in response or empty data")
+		AIChatLogger.warn("[AnthropicAI]: No models found in response or empty data")
 		return []
 	
 	return list
@@ -134,7 +134,7 @@ func _build_url(p_base: String, p_endpoint: String) -> String:
 	
 	# 如果包含其他版本路径（如 /v2），警告但尊重用户输入
 	if url.contains("/v"):
-		push_warning("AnthropicCompatibleProvider: URL contains non-standard version path: " + url)
+		AIChatLogger.warn("AnthropicCompatibleProvider: URL contains non-standard version path: " + url)
 	
 	# 标准拼接：添加 /v1/endpoint
 	return url + "/v1/" + p_endpoint

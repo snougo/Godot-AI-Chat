@@ -30,10 +30,10 @@ func get_next_id() -> int:
 ## 添加记忆条目
 func add_entry(p_title: String, p_content: String, p_type: String, p_scope: String = "workspace", p_workspace_path: String = "", p_session_source: String = "", p_topic: String = "") -> MemoryEntry:
 	if not MemoryEntry.is_valid_type(p_type):
-		push_error("Invalid memory type: %s" % p_type)
+		AIChatLogger.error("Invalid memory type: %s" % p_type)
 		return null
 	if not MemoryEntry.is_valid_scope(p_scope):
-		push_error("Invalid scope: %s" % p_scope)
+		AIChatLogger.error("Invalid scope: %s" % p_scope)
 		return null
 	
 	var entry := MemoryEntry.new()

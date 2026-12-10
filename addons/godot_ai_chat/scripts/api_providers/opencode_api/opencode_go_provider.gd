@@ -1,109 +1,91 @@
 class_name OpenCodeGoProvider
 extends BaseLLMProvider
 
-## OpenCode Go 服务提供商（混合端点实现）
+## OpenCode Go 服务提供商（数据驱动路由）
 ##
-## OpenCode Go (https://opencode.ai/go) 按协议族把模型分到四条路径上，全部挂在 Base URL
-## （inference 根，默认 https://opencode.ai/inference/go）之下：
-## - OpenAI Chat Completions: {base}/openai/v1/chat/completions
-## - OpenAI Responses:        {base}/openai/v1/responses
-## - Anthropic Messages:      {base}/anthropic/v1/messages
-## - Google Gemini (原生):    {base}/google/v1beta/models/{model}[:generateContent | :streamGenerateContent?alt=sse]
-## 模型列表固定在 {base}/v1/models。
+## 端点的协议族不再依赖硬编码的「模型 → 协议」数组，而由模型列表接口
+## （{base}/v1/models）返回的元数据决定：
+## - data[].api.<protocol>.base_url   该模型实际使用的端点基址（含族段与版本段）
+## - data[].recommended_api           官方推荐的协议键
+## - data[].type                      chat / decision / embedding，非 chat 不参与对话
 ##
-## 本 Provider 内部持有四个对应协议的 Handler，根据模型名自动路由，
-## 对外呈现为单一 Provider，模型下拉框可统一选择全部模型。
+## 协议键 → 族段（Base URL 之下第一段）由 PROTOCOL_FAMILY 描述；
+## 版本段与端点名仍由各 Handler 自行补齐。本 Provider 只负责
+## 「选哪个 Handler」+「拼哪个族段」，不改变任何 Handler 的请求格式。
 ##
-## [Base URL 语义] 配置里填的是「inference 根」，不含族段与版本段。
-## 族段由 get_request_url 按路由结果补齐，版本段与端点名由各 Handler 自行补齐。
-## 旧的 Zen 端点（.../zen/go/v1）是另一套路径结构，已随官方调整废弃，本 Provider 不再支持。
+## 路由解析顺序：
+## 1. 运行时路由表（parse_model_list_response 填充，static 跨实例共享）
+## 2. 默认 Chat Completions（无元数据时；并通过 AIChatLogger.warn 提示一次）
 ##
-## 模型获取策略（双轨制）：
-## 1. 动态获取：调用官方 {base}/v1/models 端点（supports_model_list_api=true）。
-## 2. 路由映射：模型所属协议族无法从 /models 响应中获知，故路由仍依赖下方静态常量。
-##    若动态获取到未知模型，默认走 Chat Completions 并打 warning。
-## 3. 静态兜底：动态解析为空（HTTP 200 但格式不符/代理异常）时，
-##    parse_model_list_response 自动回退到 get_static_model_list() 的合并列表。
+## [没有硬编码兜底] 既没有静态模型列表，也没有「模型 → 协议」猜测表：
+## 无数据时的猜测既可能过期，又会掩盖「条目缺少 api 字段」这个真实异常。
 ##
-## [流式形态] Gemini 原生 streamGenerateContent 默认返回 JSON 数组，而本 Provider 全局声明
-## SSE 解析（Sub-Agent 链路更是硬编码 SSE 行解析），故 Google 组统一补 ?alt=sse 强制 SSE 响应。
+## [为什么路由表是 static] ProviderFactory 每次操作都新建实例，
+## 模型列表解析与随后的对话请求落在不同实例上，实例级路由表会丢失。
 ##
-## 官方文档:   https://opencode.ai/v2/docs/console/go
+## [Base URL 语义] 配置里填的是 inference 根（默认 https://opencode.ai/inference/go），
+## 不含族段与版本段。用户若多粘了族段/版本段，_normalize_base_url 会截回根。
+##
+## 官方文档:   https://opencode.ai/docs/console/go
 ## 官方 Base URL: https://opencode.ai/inference/go
 
 
 # --- Constants ---
 
-## OpenAI Chat Completions 兼容模型
-## （官方端点表 @ai-sdk/openai-compatible 对应的模型）
-const CHAT_API_ENDPOINT: Array[String] = [
-	"glm-5.3-flash",
-	"glm-5.3",
-	"kimi-k3.1-pro",
-	"deepseek-v4-pro",
-	"deepseek-v4.1-flash",
-	"mimo-v2.6-flash",
-	"mimo-v2.6-pro",
-	"longcat-2.0",
-	"minimax-m3.1-flash",
-	"hy4",
-	"step-5-preview"
+## 协议键 → 族段（Base URL 之下的第一段）
+## 官方数据中出现的全部协议（含本插件尚未适配的 interactions / systemone / embeddings）
+const PROTOCOL_FAMILY: Dictionary = {
+	"chat-completions": "openai",
+	"responses": "openai",
+	"messages": "anthropic",
+	"generate-content": "google",
+	"interactions": "google",
+	"systemone": "systemone",
+	"embeddings": "openai",
+}
+
+## 本插件已适配的协议（按优先级）
+## interactions 是 Gemini 的新协议，暂无 Handler；模型若同时声明 generate-content，
+## _pick_protocol 会自动回退到后者，行为与 :generateContent 一致。
+const SUPPORTED_PROTOCOLS: Array[String] = [
+	"chat-completions",
+	"responses",
+	"messages",
+	"generate-content",
 ]
 
-## OpenAI Responses 兼容模型
-## （官方端点表 @ai-sdk/openai 对应的模型）
-const RESPONSES_API_ENDPOINT: Array[String] = [
-	"gpt-6-luna",
-	"grok-4.7",
-	"muse-spark-1.2-contributor",
-	"muse-spark-1.3-contributor",
-]
+## 无法判定协议时的默认值
+const DEFAULT_PROTOCOL := "chat-completions"
 
-## Anthropic Messages 兼容模型
-## （官方端点表 @ai-sdk/anthropic 对应的模型）
-const ANTHROPIC_API_ENDPOINT: Array[String] = [
-	"minimax-m3",
-	"minimax-m2.7",
-	"minimax-m2.5",
-	"qwen3.8-max",
-	"qwen3.8-flash",
-	"claude-haiku-5-5",
-]
-
-## Google Gemini 原生端点模型
-## （官方端点表 @ai-sdk/google 对应的模型）
-const GOOGLE_API_ENDPOINT: Array[String] = [
-	"gemini-4-argon",
-]
-
-## 各协议族在 Base URL（inference 根）之下的路径段
-## 官方端点表：{base}/openai/v1/... 、{base}/anthropic/v1/... 、{base}/google/v1beta/...
-## 版本段与端点名由各 Handler 自行补齐，故此处只声明族段
-const CHAT_API_FAMILY_PATH := "openai"
-const RESPONSES_API_FAMILY_PATH := "openai"
-const ANTHROPIC_API_FAMILY_PATH := "anthropic"
-const GOOGLE_API_FAMILY_PATH := "google"
+## 免费模型在 OpenCode 之外的客户端一律 403（官方文档明示），
+## 故默认从下拉框隐藏；如需调试可改为 false
+const HIDE_FREE_TIER_MODELS := true
 
 ## Anthropic Messages API 版本头（opencode 兼容端点必需）
 const ANTHROPIC_API_VERSION := "2023-06-01"
+
 ## 官方默认 Base URL：inference 根（不含族段与版本段）
 const DEFAULT_BASE_URL := "https://opencode.ai/inference/go"
+
 ## 旧 Zen 端点特征串：官方已改为 /inference/go，命中即提示用户更换
 const DEPRECATED_BASE_URL_MARKER := "/zen/"
+
 ## 客户端 User-Agent：opencode 要求客户端以自身身份标识，而非通用 SDK / HTTP 库名
 ## （版本号与 plugin.cfg 保持同步）
 const USER_AGENT := "GodotAIChat/1.5.0 (Godot Editor Plugin)"
+
 ## opencode 会话路由头：同一对话的所有请求必须携带同一个稳定 ID
 const SESSION_HEADER := "x-opencode-session"
+
+## Base URL 中族段的识别集合（用于把误粘的族段截回 inference 根）
+const FAMILY_SEGMENTS: Array[String] = ["openai", "anthropic", "google", "systemone"]
 
 
 # --- Static Vars ---
 
-## 当前对话的会话 ID（作为 x-opencode-session 的值）
-## [为什么用 static] Provider 由 ProviderFactory 按“每次操作”新建实例，
-## 实例变量无法跨请求保持；只有 static 才能让同一对话的多次请求复用同一 ID。
-## 为空时会在首次请求前自动生成，保证该请求头永不为空。
-static var _session_id: String = ""
+## 运行时路由表：model_id -> {"protocol": String, "family": String}
+## 跨实例共享（ProviderFactory 每次操作新建实例，见类注释）
+static var _route_table: Dictionary = {}
 
 
 # --- Private Vars ---
@@ -156,7 +138,7 @@ func reset_stream_state() -> void:
 
 ## [覆写] 告知本 Provider 当前使用的模型名
 ## 能力查询（工具 schema 方言 / inline 图片）发生在 build_request_body() 之前，
-## 那时无法通过请求参数把模型名传进来，故由调用方（AIChatNetworkManager / Sub-Agent）显式告知。
+## 那时无法通过请求参数把模型名传进来，故由调用方（AIChatNetworkManager / Skill Agent）显式告知。
 func set_active_model_name(p_model_name: String) -> void:
 	_last_model_name = p_model_name
 
@@ -169,14 +151,14 @@ func set_active_base_url(p_base_url: String) -> void:
 
 ## [覆写] 工具定义方言：仅 Google 原生端点需要 Gemini 顶展 schema
 func requires_gemini_tool_schema() -> bool:
-	return _get_handler(_last_model_name) is GeminiProvider
+	return _route_of_name(_last_model_name).get("family", "") == "google"
 
 
 ## [覆写] 工具图片交付方式：直接委托当前协议 Handler 的能力声明
 ## Gemini inline_data / Responses function_call_output / 官方 Anthropic tool_result 支持内联；
 ## Chat Completions 的 tool 消息只接受文本；Anthropic 兼容网关按方案 B 默认不内联。
 func supports_inline_tool_images() -> bool:
-	return _get_handler(_last_model_name).supports_inline_tool_images()
+	return _handler_of_name(_last_model_name).supports_inline_tool_images()
 
 
 ## 获取 HTTP 请求头（按模型路由到对应协议的认证方式）
@@ -186,7 +168,7 @@ func supports_inline_tool_images() -> bool:
 ## 每个对话携带稳定的 x-opencode-session，否则返回 400:
 ## "Request is missing x-opencode-session and cannot be routed efficiently."
 func get_request_headers(p_api_key: String, p_stream: bool) -> PackedStringArray:
-	var handler: BaseLLMProvider = _get_handler(_last_model_name)
+	var handler: BaseLLMProvider = _handler_of_name(_last_model_name)
 	var headers: PackedStringArray = []
 	
 	if handler is AnthropicCompatibleProvider:
@@ -208,7 +190,8 @@ func get_request_headers(p_api_key: String, p_stream: bool) -> PackedStringArray
 
 
 ## 获取请求 URL（按模型路由到对应端点）
-## Base URL 语义是 inference 根：族段由本方法补齐，版本段与端点名由各 Handler 补齐。
+## Base URL 语义是 inference 根：族段由本方法按路由表补齐，
+## 版本段与端点名由各 Handler 补齐（故绝不把完整 base_url 交给 Handler，否则拼出 /v1/v1/）。
 ## [p_model_name] 为空时返回模型列表端点 {base}/v1/models
 func get_request_url(p_base_url: String, p_model_name: String, p_api_key: String, p_stream: bool) -> String:
 	var root: String = _normalize_base_url(p_base_url)
@@ -218,7 +201,7 @@ func get_request_url(p_base_url: String, p_model_name: String, p_api_key: String
 	# 不要把本赋值挪到下方早退之后（那会让列表请求按「上一个模型」的路由取头）。
 	_last_model_name = p_model_name
 	# 模型列表请求：官方端点 {base}/v1/models
-	# （Chat Handler 在「模型名为空 + base 不含版本段」时正好拼出该地址）
+	# （Chat Handler 在「模型名为空」时正好拼出该地址）
 	if p_model_name.is_empty():
 		return _chat_handler.get_request_url(root, "", p_api_key, p_stream)
 	
@@ -226,11 +209,13 @@ func get_request_url(p_base_url: String, p_model_name: String, p_api_key: String
 	# 官方文档中 Go 模型在 OpenCode 配置里写作 opencode-go/<model-id>，
 	# 动态模型列表也可能带上 models/ 前缀
 	var model_id: String = _strip_provider_prefix(p_model_name)
-	var handler: BaseLLMProvider = _get_handler(model_id)
-	var family_root: String = root.path_join(_get_family_path(handler))
+	var route: Dictionary = _resolve_route(model_id)
+	var family: String = str(route.get("family", PROTOCOL_FAMILY[DEFAULT_PROTOCOL]))
+	var handler: BaseLLMProvider = _handler_of_route(route)
+	var family_root: String = root.path_join(family)
 	
 	# Google 组：Gemini 原生流式默认返回 JSON 数组，与本 Provider 声明的 SSE 解析
-	# （以及 Sub-Agent 的 SSE 硬编码解析）不符，故补 ?alt=sse 强制 SSE 响应
+	# （以及 Skill Agent 的 SSE 硬编码解析）不符，故补 ?alt=sse 强制 SSE 响应
 	if handler is GeminiProvider:
 		var google_url: String = handler.get_request_url(family_root, model_id, p_api_key, p_stream)
 		if p_stream:
@@ -245,17 +230,21 @@ func get_request_url(p_base_url: String, p_model_name: String, p_api_key: String
 func build_request_body_impl(p_model_name: String, p_messages: Array[ChatMessage], p_temperature: float, p_stream: bool, p_tool_definitions: Array = []) -> Dictionary:
 	var model_id: String = _strip_provider_prefix(p_model_name)
 	_last_model_name = p_model_name
-	return _get_handler(model_id).build_request_body(model_id, p_messages, p_temperature, p_stream, p_tool_definitions)
+	return _handler_of_name(p_model_name).build_request_body(model_id, p_messages, p_temperature, p_stream, p_tool_definitions)
 
 
 ## 解析非流式响应（按模型路由，用于上下文压缩等场景）
+## [加固] 解析阶段模型名为空 = 调用方漏掉了 set_active_model_name()，
+## 此时会静默落到 Chat Completions 解析器，故打 warning 让遗漏可见。
 func parse_non_stream_response(p_body_bytes: PackedByteArray) -> Dictionary:
-	return _get_handler(_last_model_name).parse_non_stream_response(p_body_bytes)
+	_warn_if_model_unknown()
+	return _handler_of_name(_last_model_name).parse_non_stream_response(p_body_bytes)
 
 
 ## 解析单个流式数据块（按模型路由到对应协议的 SSE 事件解析）
 func parse_stream_chunk(p_raw_chunk: Dictionary) -> LLMStreamDelta:
-	return _get_handler(_last_model_name).parse_stream_chunk(p_raw_chunk)
+	_warn_if_model_unknown()
+	return _handler_of_name(_last_model_name).parse_stream_chunk(p_raw_chunk)
 
 
 ## [启用] 官方提供 {base}/v1/models 端点，支持动态获取模型列表
@@ -263,13 +252,14 @@ func supports_model_list_api(_p_base_url: String) -> bool:
 	return true
 
 
-## 解析模型列表响应（防御性，兼容多种可能的响应格式）
-## 官方 {base}/v1/models 端点格式未经实测，故对以下格式做兼容：
-## 1) OpenAI 兼容： {"object":"list","data":[{"id":"..."}, ...]}
-## 2) Anthropic 兼容： {"data":[{"id":"..."}, ...]}
-## 3) 直接数组：     [{"id":"..."}, ...] 或 ["model-id", ...]
-## [P1] 解析为空（格式不符/异常响应）时回退静态合并列表，
-##      让 get_static_model_list() 的兜底职责真正生效。
+## 解析模型列表响应，并同步建立运行时路由表
+## 兼容格式：
+## 1) OpenAI 兼容： {"object":"list","data":[{"id":"...","api":{...}}, ...]}
+## 2) 直接数组：   [{"id":"..."}, ...] 或 ["model-id", ...]
+## 过滤规则：
+## - type != "chat" 的模型（decision / embedding）不进入对话下拉，也不登记路由；
+## - HIDE_FREE_TIER_MODELS 开启时隐藏 *-free 模型（非 OpenCode 客户端调用必 403）。
+## [P1] 解析为空（格式不符/异常响应）时回退静态兜底列表。
 ## [注意] 仅覆盖"HTTP 200 但解析为空"；HTTP 非 200 仍由 AIChatNetworkManager 如实报错。
 func parse_model_list_response(p_body_bytes: PackedByteArray) -> Array[String]:
 	var json: Variant = JSON.parse_string(p_body_bytes.get_string_from_utf8())
@@ -282,78 +272,184 @@ func parse_model_list_response(p_body_bytes: PackedByteArray) -> Array[String]:
 	elif json is Array:
 		items = json
 	
-	# 提取模型 id（兼容 Dictionary 条目与纯 String 条目）
 	for raw_item: Variant in items:
-		if raw_item is Dictionary and raw_item.get("id") is String:
-			list.append(String(raw_item["id"]))
-		elif raw_item is String:
+		# 纯字符串条目：无协议元数据，按未知模型处理（路由时走兜底）
+		if raw_item is String:
 			list.append(raw_item)
+			continue
+		if not raw_item is Dictionary:
+			continue
+		
+		var item: Dictionary = raw_item
+		var model_id: String = str(item.get("id", ""))
+		if model_id.is_empty():
+			continue
+		# 非对话模型（decision / embedding）不参与对话，也不该出现在下拉框
+		if str(item.get("type", "chat")) != "chat":
+			continue
+		# 免费模型：非 OpenCode 客户端调用一律 403，默认隐藏
+		if HIDE_FREE_TIER_MODELS and model_id.ends_with("-free"):
+			continue
+		
+		_register_route(item)
+		list.append(model_id)
 	
-	# [P1] 动态解析为空 → 回退静态合并列表兜底
-	if list.is_empty():
-		return get_static_model_list()
-	
+	# 解析为空时不回退静态列表：交给 network_manager 走 failed 分支，
+	# 让「列表获取失败」显式暴露，而不是给出可能过期的候选
 	return list
 
 
-## 返回全部静态模型列表（四种端点风格合并）
-## 用途：
-## 1) 供 _get_handler 之外的“模型列表数据源兜底”（见 parse_model_list_response）；
-## 2) 供外部在 supports_model_list_api=false 场景下回退使用。
+## 静态兜底模型列表
+## [为空是有意的] 模型清单以 /v1/models 为唯一来源；
+## 列表获取失败时应显式报错，而不是回退到可能过期的硬编码清单。
 func get_static_model_list() -> Array[String]:
-	var all_models: Array[String] = []
-	all_models.append_array(CHAT_API_ENDPOINT)
-	all_models.append_array(RESPONSES_API_ENDPOINT)
-	all_models.append_array(ANTHROPIC_API_ENDPOINT)
-	all_models.append_array(GOOGLE_API_ENDPOINT)
-	return all_models
-
-
-## 设置当前对话的会话 ID（供会话管理侧在新建/加载/分叉会话时调用）
-## [param p_session_id]: 会话标识；传空串表示清除，下次请求前会自动生成新的随机 ID
-static func set_conversation_session_id(p_session_id: String) -> void:
-	_session_id = p_session_id.strip_edges()
+	return []
 
 
 # --- Private Functions ---
 
-# 按模型名返回对应的协议 Handler
-# [param p_model_name]: 模型名（可带 provider / models 前缀，内部统一归一化）
-# [return]: 对应的协议 Handler；未知模型兜底走 _chat_handler 并打 warning
-func _get_handler(p_model_name: String) -> BaseLLMProvider:
-	var model_id: String = _strip_provider_prefix(p_model_name)
-	if model_id in GOOGLE_API_ENDPOINT:
-		return _google_handler
-	if model_id in RESPONSES_API_ENDPOINT:
-		return _responses_handler
-	if model_id in ANTHROPIC_API_ENDPOINT:
-		return _anthropic_handler
-	# 已知 Chat 模型静默返回，不进兜底 warning 分支
-	if model_id in CHAT_API_ENDPOINT:
+# 从模型列表条目登记路由（model_id -> {protocol, family}）
+# [param p_item]: /v1/models 返回的单个模型条目
+func _register_route(p_item: Dictionary) -> void:
+	var model_id: String = str(p_item.get("id", ""))
+	if model_id.is_empty():
+		return
+	
+	var api: Variant = p_item.get("api", {})
+	if not api is Dictionary or (api as Dictionary).is_empty():
+		return
+	var api_dict: Dictionary = api
+	
+	var protocol: String = _pick_protocol(p_item, api_dict)
+	var entry: Variant = api_dict.get(protocol, {})
+	var base_url: String = ""
+	if entry is Dictionary:
+		base_url = str((entry as Dictionary).get("base_url", ""))
+	
+	_route_table[model_id] = {
+		"protocol": protocol,
+		"family": _family_from_base_url(base_url, protocol),
+	}
+
+
+# 选择模型使用的协议：官方推荐优先，但只在本插件已适配的协议里挑
+# 典型场景：gemini-4-argon 的 recommended_api 为 interactions（无 Handler），
+# 但同一模型也声明了 generate-content，故回退到它，走 Gemini 原生 :generateContent
+# [param p_item]: 模型条目（读取 recommended_api）
+# [param p_api]: 模型条目的 api 对象（协议键的集合）
+# [return]: 协议键
+func _pick_protocol(p_item: Dictionary, p_api: Dictionary) -> String:
+	var recommended: String = str(p_item.get("recommended_api", ""))
+	if recommended in SUPPORTED_PROTOCOLS and p_api.has(recommended):
+		return recommended
+	
+	for protocol: String in SUPPORTED_PROTOCOLS:
+		if p_api.has(protocol):
+			return protocol
+	
+	return DEFAULT_PROTOCOL
+
+
+# 从官方 base_url 推导族段
+# 例: "https://opencode.ai/inference/go/anthropic/v1" -> "anthropic"
+# [重要] 只取路径后缀的第一段，不整段替换 base_url ——
+# 否则用户在设置里填的代理地址会被静默绕过；版本段差异（v1 / v1beta）交给 Handler 处理。
+# [param p_base_url]: 官方声明的模型端点基址
+# [param p_protocol]: 协议键（base_url 不可解析时的兜底依据）
+# [return]: 族段（"openai" / "anthropic" / "google" / "systemone"）
+func _family_from_base_url(p_base_url: String, p_protocol: String) -> String:
+	var marker := "/inference/go/"
+	var idx: int = p_base_url.find(marker)
+	
+	if idx != -1:
+		var rest: String = p_base_url.substr(idx + marker.length())
+		var segment: String = rest.get_slice("/", 0)
+		if segment in FAMILY_SEGMENTS:
+			return segment
+	
+	# 非官方结构 / 网关裁剪过 / 缺少 api 字段：按协议键兜底
+	return str(PROTOCOL_FAMILY.get(p_protocol, PROTOCOL_FAMILY[DEFAULT_PROTOCOL]))
+
+
+# 解析模型的路由信息
+# 顺序：运行时路由表 → 默认 Chat Completions（并提示一次）
+# 不做任何协议猜测：没有元数据就明确走默认值，让异常可见
+# [param p_model_id]: 已剥离前缀的模型 id
+# [return]: {"protocol": String, "family": String}
+func _resolve_route(p_model_id: String) -> Dictionary:
+	if p_model_id.is_empty():
+		return _default_route()
+	
+	var cached: Variant = _route_table.get(p_model_id, null)
+	if cached is Dictionary:
+		return cached
+	
+	# 路由表里没有该模型：条目缺少 api 字段，或列表尚未拉取。
+	# 列表已拉取过（表非空）却仍查不到，说明是数据异常，提示一次。
+	if not _route_table.is_empty():
+		_warn_unknown_model(p_model_id)
+	return _default_route()
+
+
+# 默认路由（Chat Completions）
+func _default_route() -> Dictionary:
+	return {
+		"protocol": DEFAULT_PROTOCOL,
+		"family": str(PROTOCOL_FAMILY[DEFAULT_PROTOCOL]),
+	}
+
+
+# 按模型名取路由（内部先剥前缀）
+func _route_of_name(p_model_name: String) -> Dictionary:
+	return _resolve_route(_strip_provider_prefix(p_model_name))
+
+
+# 按路由取协议 Handler
+# [param p_route]: _resolve_route() 的返回值
+# [return]: 对应的协议 Handler
+func _handler_of_route(p_route: Dictionary) -> BaseLLMProvider:
+	var protocol: String = str(p_route.get("protocol", DEFAULT_PROTOCOL))
+	var family: String = str(p_route.get("family", PROTOCOL_FAMILY[DEFAULT_PROTOCOL]))
+	
+	match family:
+		"google":
+			return _google_handler
+		"anthropic":
+			return _anthropic_handler
+		_:
+			# openai 族：Responses 与 Chat Completions 共用同一族段，按协议区分
+			return _responses_handler if protocol == "responses" else _chat_handler
+
+
+# 按模型名取协议 Handler
+# [param p_model_name]: 模型名（可带 provider / models 前缀；空串表示模型列表请求）
+# [return]: 对应的协议 Handler
+func _handler_of_name(p_model_name: String) -> BaseLLMProvider:
+	if p_model_name.is_empty():
+		# 模型列表请求与未知模型兜底都走 Chat 侧（列表接口需要 Bearer 头）
 		return _chat_handler
-	# 未知模型兜底：官方 /models 仅含 id，无法判断端点风格。
-	# opencode 绝大多数模型为 Chat Completions 风格，故默认走 _chat_handler。
-	# 单次操作内对同一未知模型仅提示一次（实例级去重，见 _warned_unknown_models 注释）。
-	# 若选了根端点类型新模型导致调用失败，请将模型 id 补入对应常量。
-	if not p_model_name.is_empty() and not _warned_unknown_models.has(p_model_name):
-		_warned_unknown_models[p_model_name] = true
-		push_warning("[OpenCodeGo]: Unknown model '%s' not in endpoint mapping constants, routing to Chat Completions by default. Add the model id to CHAT_API_ENDPOINT / RESPONSES_API_ENDPOINT / ANTHROPIC_API_ENDPOINT / GOOGLE_API_ENDPOINT according to the official endpoint table." % p_model_name)
-	return _chat_handler
+	return _handler_of_route(_route_of_name(p_model_name))
 
 
-# 返回协议族在 Base URL 之下的路径段
-# 每个协议族持有唯一 Handler 实例，故用类型判定即可区分
-# [param p_handler]: 已由 _get_handler 路由出的 Handler
-# [return]: 族段（"openai" / "anthropic" / "google"）
-func _get_family_path(p_handler: BaseLLMProvider) -> String:
-	if p_handler is GeminiProvider:
-		return GOOGLE_API_FAMILY_PATH
-	if p_handler is AnthropicCompatibleProvider:
-		return ANTHROPIC_API_FAMILY_PATH
-	if p_handler is OpenAIResponsesProvider:
-		return RESPONSES_API_FAMILY_PATH
-	# Chat Completions 与未知模型兜底共用族段
-	return CHAT_API_FAMILY_PATH
+# 未知模型提示（实例级去重，见 _warned_unknown_models 注释）
+func _warn_unknown_model(p_model_id: String) -> void:
+	if _warned_unknown_models.has(p_model_id):
+		return
+	_warned_unknown_models[p_model_id] = true
+	
+	AIChatLogger.warn("[OpenCodeGo]: Model '%s' has no routing metadata in the live /v1/models response (missing 'api' field) or is not listed there; routing to Chat Completions by default. If the request 404s, check the model's 'api' field at https://opencode.ai/inference/go/v1/models." % p_model_id)
+
+
+# 解析阶段缺少模型名时提示（实例级去重，键用空串）
+# [为什么不下沉到 _handler_of_name()] 模型列表请求会合法地传空模型名，
+# 若在路由函数里检查，每次拉取列表都会误报。只有「解析响应」这一步的空名才是异常。
+func _warn_if_model_unknown() -> void:
+	if not _last_model_name.is_empty():
+		return
+	if _warned_unknown_models.has(""):
+		return
+	_warned_unknown_models[""] = true
+	AIChatLogger.warn("[OpenCodeGo]: Response parsing called before set_active_model_name(); routing to the Chat Completions parser. The caller must call set_active_model_name(model) before building the request.")
 
 
 # 剥离模型名上的 provider / models 前缀（用于端点路由与请求拼装）
@@ -370,9 +466,10 @@ func _strip_provider_prefix(p_model_name: String) -> String:
 	return model_id
 
 
-# 规范化 Base URL：补全协议头、去除末尾斜杠与误粘的版本段、空值兜底
+# 规范化 Base URL：补全协议头、去除末尾斜杠、截回 inference 根、空值兜底
 # Base URL 语义是「inference 根」，族段与版本段都不应出现在配置里；
-# 若用户误粘 /v1 或 /v1beta，会拼出 .../v1/openai/v1/... 这类无效地址，故此处剥掉。
+# 若用户误粘 .../inference/go/anthropic/v1，会拼出 .../anthropic/v1/anthropic/v1/... 这类无效地址，
+# 故此处先截族段、再剥版本段。
 # [param p_base_url]: 用户配置的 Base URL
 # [return]: 规范化后的 inference 根
 func _normalize_base_url(p_base_url: String) -> String:
@@ -385,6 +482,15 @@ func _normalize_base_url(p_base_url: String) -> String:
 	while url.ends_with("/"):
 		url = url.substr(0, url.length() - 1)
 	
+	# 误粘族段：.../inference/go/anthropic[/v1] → .../inference/go
+	var marker := "/inference/go/"
+	var marker_idx: int = url.find(marker)
+	if marker_idx != -1:
+		var segment: String = url.substr(marker_idx + marker.length()).get_slice("/", 0)
+		if segment in FAMILY_SEGMENTS:
+			url = url.substr(0, marker_idx + "/inference/go".length())
+	
+	# 误粘版本段：.../inference/go/v1 → .../inference/go
 	if url.ends_with("/v1"):
 		url = url.substr(0, url.length() - "/v1".length())
 	elif url.ends_with("/v1beta"):
@@ -392,16 +498,18 @@ func _normalize_base_url(p_base_url: String) -> String:
 	
 	# 旧 Zen 端点已废弃，命中即提示（不做地址改写，避免掩盖配置错误）
 	if url.contains(DEPRECATED_BASE_URL_MARKER):
-		push_warning("[OpenCodeGo]: Base URL '%s' is the deprecated Zen endpoint. Set it to '%s' in the plugin settings." % [url, DEFAULT_BASE_URL])
+		AIChatLogger.warn("[OpenCodeGo]: Base URL '%s' is the deprecated Zen endpoint. Set it to '%s' in the plugin settings." % [url, DEFAULT_BASE_URL])
 	
 	return url
 
 
 # 获取当前生效的会话 ID（未设置则懒生成，保证请求头永不为空）
 static func _get_session_id() -> String:
-	if _session_id.is_empty():
-		_session_id = _generate_session_id()
-	return _session_id
+	var session_id: String = get_conversation_session_id()
+	if session_id.is_empty():
+		session_id = _generate_session_id()
+		set_conversation_session_id(session_id)
+	return session_id
 
 
 # 生成 UUID v4 形态的随机会话 ID（opencode 只要求稳定且唯一，不限定格式）

@@ -13,11 +13,21 @@ extends RefCounted
 # --- Enums ---
 
 ## 流式响应解析协议类型
+## [注] 历史上曾按本地/远程区分解析策略（LOCAL_SSE），接入层统一后已移除；
+## 本地推理服务现在同样走 SSE。
 enum StreamParserType {
-	SSE,       # Server-Sent Events (OpenAI, Zhipu, etc.)
-	JSON_LIST, # JSON Array Stream (Gemini)
-	LOCAL_SSE  # 针对本地服务的鲁棒性解析
+	SSE,       # Server-Sent Events（OpenAI / Anthropic / Gemini ?alt=sse）
+	JSON_LIST, # JSON Array Stream（Gemini 原生 streamGenerateContent）
 }
+
+
+# --- Static Vars ---
+
+## 当前对话的会话标识（供需要会话级路由头的 Provider 读取）
+static var _conversation_session_id: String = ""
+
+## 已提示过「未登记视觉能力」的模型名（归一化后），避免多轮对话重复刷屏
+static var _warned_non_vision_models: Dictionary = {}
 
 
 # --- Public Functions ---
@@ -64,7 +74,7 @@ func get_request_url(p_base_url: String, p_model_name: String, p_api_key: String
 
 ## [模板方法] 构建请求体 (Body)
 ## 子类请覆写 build_request_body_impl() 而非本方法，以自动获得：
-## 1) 全局模型能力表查询（纯文本模型自动剥离图片，防止网关挂起）
+## 1) 全局模型能力表查询（未登记为视觉能力的模型自动剥离图片，防止网关挂起）
 ## 2) 未来追加的通用预处理逻辑
 ## [param p_model_name]: 模型名称
 ## [param p_messages]: 消息历史列表
@@ -142,16 +152,30 @@ func get_static_model_list() -> Array[String]:
 	return []
 
 
+## 设置当前对话的会话 ID（供会话管理侧在新建/加载/分叉/删除会话时调用）
+## [param p_session_id]: 会话标识；传空串表示清除
+static func set_conversation_session_id(p_session_id: String) -> void:
+	_conversation_session_id = p_session_id.strip_edges()
+
+
+## 获取当前对话的会话 ID
+static func get_conversation_session_id() -> String:
+	return _conversation_session_id
+
+
 # --- Private Functions ---
 
-# 通用图片净化：查询全局模型能力表，纯文本模型剥离图片
+# 通用图片净化：查询全局模型能力表，未登记为视觉能力的模型剥离图片
 # 必须在副本上操作！p_messages 元素与 ChatMessageHistory.messages 是同一引用，
-# 原地 clear 会永久污染历史记录（主 Agent / Sub-Agent / 上下文压缩均受影响）。
+# 原地 clear 会永久污染历史记录（Main Agent / Skill Agent / 上下文压缩均受影响）。
 # [param p_messages]: 原始消息数组（不会被修改）
 # [param p_model_name]: 目标模型名
 # [return]: 净化后的消息数组（无图时返回原数组，零拷贝）
 func _sanitize_messages(p_messages: Array[ChatMessage], p_model_name: String) -> Array[ChatMessage]:
-	if ModelCapabilityTable.supports_image_input(p_model_name):
+	# 三态能力只查一次：开头的快速返回与末尾的警告分流共用结果，
+	# 避免重复加载 .tres（get_table 用 CACHE_MODE_IGNORE，每次查询都是一次磁盘读取）
+	var capability: Variant = ModelCapabilityTable.query_image_capability(p_model_name)
+	if capability == true:
 		return p_messages
 	
 	var has_image: bool = false
@@ -166,12 +190,19 @@ func _sanitize_messages(p_messages: Array[ChatMessage], p_model_name: String) ->
 		var clean_msg: ChatMessage = msg.duplicate() as ChatMessage
 		clean_msg.images = []
 		if clean_msg.content.strip_edges().is_empty():
-			clean_msg.content = "[Image attachment removed: model '%s' does not support image input.]" % p_model_name
+			clean_msg.content = "[Image attachment removed: model '%s' does not accept image input.]" % p_model_name
 		sanitized.append(clean_msg)
 	
 	if has_image:
-		var warn_text: String = "[ModelCapabilityTable] Model '%s' is text-only (no vision support). Image content was removed from the request to avoid the API hanging. Update model_capability_table.tres if this model now supports images." % p_model_name
-		push_warning(warn_text)
-		AIChatLogger.warn(warn_text)
+		var normalized: String = ModelCapabilityTable.normalize_model_name(p_model_name)
+		
+		# 去重：同一模型在多轮对话中只提示一次，避免刷屏
+		if not _warned_non_vision_models.has(normalized):
+			_warned_non_vision_models[normalized] = true
+			
+			if capability == null:
+				AIChatLogger.warn("[ModelCapabilityTable] Model '%s' is not registered in the capability table, so images were removed from the request. Add it to model_capability_table.tres if this model accepts image input." % p_model_name)
+			else:
+				AIChatLogger.warn("[ModelCapabilityTable] Model '%s' is registered as text-only, so images were removed from the request. If it does support images, set supports_image = true for this entry in model_capability_table.tres." % p_model_name)
 	
 	return sanitized

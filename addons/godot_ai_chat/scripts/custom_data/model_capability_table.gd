@@ -2,23 +2,22 @@
 class_name ModelCapabilityTable
 extends Resource
 
-## 全局模型能力表
+## 全局模型能力表（视觉能力白名单）
 ##
-## 记录"模型 → 是否支持图片输入"，供所有 API Provider（含未来新增）统一查询。
+## 唯一数据来源：用户手工维护（本资源对应的 .tres 文件，随插件版本分发）。
+## 语义：entries 中 supports_image = true 的条目表示「该模型支持图片输入」；
+##       未登记（或登记为 false）的模型一律视为纯文本，图片会被从请求中剥离。
+##
 ## BaseLLMProvider.build_request_body（模板方法）会自动查询本表：
-## - 命中且 supports_image=false（纯文本模型）→ 剥离消息中的图片并打印警告，避免网关挂起/无限等待
-## - 未收录模型 → 默认放行（保守策略，不误伤新模型）
+## - 命中且 supports_image=true → 保留图片
+## - 未登记 / 登记为 false   → 剥离图片，并通过 AIChatLogger.warn 提示补登
 ##
-## 首次访问时若 .tres 不存在，将自动创建并写入默认条目（见 TEXT_ONLY_MODELS）。
-
-# --- Constants ---
-
-## 默认纯文本模型清单（社区实测确认不支持视觉输入）
-## 来源: opencode issue #33942 / OmniRoute #2822
-## 若实测某模型支持图片，请在 .tres 中将对应条目的 supports_image 改为 true 或删除条目
-const TEXT_ONLY_MODELS: Array[String] = [
-	"glm-5.3",
-]
+## [设计取舍] 代码中不内置任何模型能力知识（旧版 TEXT_ONLY_MODELS 已移除），
+## 避免某一端点的数据跨 Provider 生效（同一模型名在不同端点下能力可能不同，例如 glm-5.3）。
+## [默认不支持] 宁可要求用户补登记，也不把图片发给未确认支持的模型导致网关挂起/无限等待。
+## 新模型发布后若未及时登记，用户首次发图时会收到提示。
+##
+## 本资源不存在时自动创建为空表（不含任何条目），需用户自行登记。
 
 # --- @export Vars ---
 
@@ -28,7 +27,7 @@ const TEXT_ONLY_MODELS: Array[String] = [
 
 # --- Public Functions ---
 
-## 获取全局能力表实例（不存在时自动创建并保存）
+## 获取全局能力表实例（不存在时自动创建并保存为空表）
 static func get_table() -> ModelCapabilityTable:
 	var path: String = PluginPaths.MODEL_CAPABILITY_TABLE_PATH
 	if ResourceLoader.exists(path):
@@ -38,20 +37,16 @@ static func get_table() -> ModelCapabilityTable:
 	table._fill_defaults()
 	ResourceSaver.save(table, path)
 	ToolBox.update_editor_filesystem(path)
-	AIChatLogger.info("[ModelCapabilityTable] Created default capability table at " + path)
+	AIChatLogger.info("[ModelCapabilityTable] Created empty capability table at " + path + " — models not listed there will be treated as text-only.")
 	return table
 
 
-## 查询模型是否支持图片输入
-## 匹配规则（先精确，后前缀归一化，双向生效）：
-## 1. 精确匹配: "deepseek-v4-flash" == "deepseek-v4-flash"
-## 2. 前缀归一化: 表条目与实际模型名均剥离 provider 前缀后比较
-##    例: "deepseek-ai/deepseek-v4-flash" ↔ "deepseek-v4-flash" 命中
-##    例: "opencode-go/glm-5.2"           ↔ "glm-5.2"          命中
-## 未收录模型默认返回 true（保守放行）
-static func supports_image_input(p_model_name: String) -> bool:
+## 查询模型图片能力（三态）
+## [return]: true = 已登记且支持图片；false = 已登记且不支持；null = 未登记
+## [注] 同一模型在表中重复登记时，以先出现的条目为准
+static func query_image_capability(p_model_name: String) -> Variant:
 	if p_model_name.is_empty():
-		return true
+		return null
 	
 	var table: ModelCapabilityTable = get_table()
 	var normalized_actual: String = _normalize_model_name(p_model_name)
@@ -60,20 +55,27 @@ static func supports_image_input(p_model_name: String) -> bool:
 		if _normalize_model_name(entry.model_name) == normalized_actual:
 			return entry.supports_image
 	
-	return true
+	return null
+
+
+## 查询模型是否支持图片输入
+## 未登记一律返回 false（删除策略：未确认支持的一律按纯文本处理）
+## 需要区分「已登记为不支持」与「未登记」时，请改用 query_image_capability()
+static func supports_image_input(p_model_name: String) -> bool:
+	var capability: Variant = query_image_capability(p_model_name)
+	return false if capability == null else bool(capability)
+
+
+## 模型名归一化（供外部复用，规则见 _normalize_model_name）
+static func normalize_model_name(p_name: String) -> String:
+	return _normalize_model_name(p_name)
 
 
 # --- Private Functions ---
 
-# 用默认纯文本模型清单填充能力表（仅首次创建时调用）
+# 初始创建时为空表：能力归属为用户手工维护，代码不再内置模型知识
 func _fill_defaults() -> void:
 	entries.clear()
-	
-	for model in TEXT_ONLY_MODELS:
-		var entry := ModelCapabilityEntry.new()
-		entry.model_name = model
-		entry.supports_image = false
-		entries.append(entry)
 
 
 # 归一化模型名：

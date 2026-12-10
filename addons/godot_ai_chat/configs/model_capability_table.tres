@@ -3,26 +3,35 @@
 [ext_resource type="Script" uid="uid://bhoku2teaugtk" path="res://addons/godot_ai_chat/scripts/custom_data/model_capability_entry.gd" id="1_3ymue"]
 [ext_resource type="Script" uid="uid://dtmqixbcgp0g2" path="res://addons/godot_ai_chat/scripts/custom_data/model_capability_table.gd" id="1_q1pwk"]
 
+[sub_resource type="Resource" id="Resource_nxiqb"]
+script = ExtResource("1_3ymue")
+model_name = "glm-5.4"
+metadata/_custom_type_script = "uid://bhoku2teaugtk"
+
+[sub_resource type="Resource" id="Resource_55nqm"]
+script = ExtResource("1_3ymue")
+model_name = "glm-5.3-flash"
+metadata/_custom_type_script = "uid://bhoku2teaugtk"
+
 [sub_resource type="Resource" id="Resource_k5mj3"]
 script = ExtResource("1_3ymue")
 model_name = "deepseek-v4-pro"
 supports_image = false
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
-[sub_resource type="Resource" id="Resource_ypble"]
+[sub_resource type="Resource" id="Resource_nb5fw"]
 script = ExtResource("1_3ymue")
-model_name = "glm-5.3"
-supports_image = false
+model_name = "deepseek-flash"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
-[sub_resource type="Resource" id="Resource_ph8tt"]
+[sub_resource type="Resource" id="Resource_wuow4"]
 script = ExtResource("1_3ymue")
-model_name = "kimi-k3"
+model_name = "deepseek-v4.1-flash"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
 [sub_resource type="Resource" id="Resource_aw0p1"]
 script = ExtResource("1_3ymue")
-model_name = "qwen3.8-max"
+model_name = "qwen4-max"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
 [sub_resource type="Resource" id="Resource_e0s22"]
@@ -35,24 +44,14 @@ script = ExtResource("1_3ymue")
 model_name = "minimax-m3"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
-[sub_resource type="Resource" id="Resource_55nqm"]
+[sub_resource type="Resource" id="Resource_3gyi1"]
 script = ExtResource("1_3ymue")
-model_name = "glm-5.3-flash"
+model_name = "minimax-m3.1-flash"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
 [sub_resource type="Resource" id="Resource_0jqhl"]
 script = ExtResource("1_3ymue")
 model_name = "hy4"
-metadata/_custom_type_script = "uid://bhoku2teaugtk"
-
-[sub_resource type="Resource" id="Resource_nb5fw"]
-script = ExtResource("1_3ymue")
-model_name = "deepseek-flash"
-metadata/_custom_type_script = "uid://bhoku2teaugtk"
-
-[sub_resource type="Resource" id="Resource_wuow4"]
-script = ExtResource("1_3ymue")
-model_name = "deepseek-v4.1-flash"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
 [sub_resource type="Resource" id="Resource_4h3nd"]
@@ -80,11 +79,6 @@ script = ExtResource("1_3ymue")
 model_name = "kimi-k3.1-pro"
 metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
-[sub_resource type="Resource" id="Resource_3gyi1"]
-script = ExtResource("1_3ymue")
-model_name = "minimax-m3.1-flash"
-metadata/_custom_type_script = "uid://bhoku2teaugtk"
-
 [sub_resource type="Resource" id="Resource_6y17e"]
 script = ExtResource("1_3ymue")
 model_name = "mimo-v2.6-pro"
@@ -92,5 +86,5 @@ metadata/_custom_type_script = "uid://bhoku2teaugtk"
 
 [resource]
 script = ExtResource("1_q1pwk")
-entries = Array[ExtResource("1_3ymue")]([SubResource("Resource_k5mj3"), SubResource("Resource_ypble"), SubResource("Resource_ph8tt"), SubResource("Resource_aw0p1"), SubResource("Resource_e0s22"), SubResource("Resource_3ymue"), SubResource("Resource_55nqm"), SubResource("Resource_0jqhl"), SubResource("Resource_nb5fw"), SubResource("Resource_wuow4"), SubResource("Resource_4h3nd"), SubResource("Resource_h6y6f"), SubResource("Resource_eqaw8"), SubResource("Resource_tr745"), SubResource("Resource_143ib"), SubResource("Resource_3gyi1"), SubResource("Resource_6y17e")])
+entries = Array[ExtResource("1_3ymue")]([SubResource("Resource_nxiqb"), SubResource("Resource_55nqm"), SubResource("Resource_k5mj3"), SubResource("Resource_nb5fw"), SubResource("Resource_wuow4"), SubResource("Resource_aw0p1"), SubResource("Resource_e0s22"), SubResource("Resource_3ymue"), SubResource("Resource_3gyi1"), SubResource("Resource_0jqhl"), SubResource("Resource_4h3nd"), SubResource("Resource_h6y6f"), SubResource("Resource_eqaw8"), SubResource("Resource_tr745"), SubResource("Resource_143ib"), SubResource("Resource_6y17e")])
 metadata/_custom_type_script = "uid://dtmqixbcgp0g2"
