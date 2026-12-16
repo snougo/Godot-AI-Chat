@@ -43,6 +43,8 @@ signal list_item(p_depth: int, p_marker: String, p_text: String)
 signal quote(p_lines: PackedStringArray)
 # 分隔线（--- / *** / ___）
 signal rule()
+# 块级数学公式（$$...$$ 或 \[...\]），[param p_latex] 为公式原文（不含定界符）
+signal math_block(p_latex: String)
 
 
 # --- Constants ---
@@ -54,10 +56,11 @@ const MarkdownToBBCode := preload("res://addons/godot_ai_chat/src/helper/markdow
 
 # 内部解析状态（不暴露给外部）
 enum _ParseState {
-	TEXT,   ## 普通文本模式
-	CODE,   ## 围栏代码块模式
-	TABLE,  ## 表格模式
-	QUOTE,  ## 引用块模式（整块缓冲）
+	TEXT,   # 普通文本模式
+	CODE,   # 围栏代码块模式
+	TABLE,  # 表格模式
+	QUOTE,  # 引用块模式（整块缓冲）
+	MATH,   # 块级数学公式模式（$$...$$ / \[...\]）
 }
 
 
@@ -71,25 +74,28 @@ var _line_buffer: String = ""
 
 # 当前围栏的长度（用于判定闭合围栏是否足够长）
 var _current_fence_len: int = 0
-
 # 当前围栏的字符类型（"`" 或 "~"）
 var _fence_char: String = ""
-
 # 围栏嵌套深度计数器（仅用于"内层围栏与外层等长"的情形）
 var _nested_depth: int = 0
 
 # 表格：待确认的首行（等下一行才能判断它是表头还是普通段落）
 var _table_pending_header: Array = []
-
 # 表格：待确认首行的原始文本（最终判定为普通段落时按原文回退）
 var _table_pending_line: String = ""
-
 # 表格：已确定的列数与每列对齐方式
 var _table_columns: int = 0
 var _table_aligns: Array[String] = []
 
 # 引用块：已收集的行（去掉 > 后的原文）
 var _quote_lines: PackedStringArray = PackedStringArray()
+
+# 块级公式：闭合定界符（"$$" 或 "\\]"）
+var _math_close_delim: String = ""
+# 块级公式：已收集的内容行（不含定界符）
+var _math_lines: PackedStringArray = PackedStringArray()
+# 块级公式：原始行（未闭合时按原文回退为普通文本）
+var _math_raw_lines: PackedStringArray = PackedStringArray()
 
 # --- 正则表达式（预编译） ---
 # CommonMark 规则：
@@ -123,6 +129,9 @@ func reset() -> void:
 	_fence_char = ""
 	_nested_depth = 0
 	_quote_lines = PackedStringArray()
+	_math_close_delim = ""
+	_math_lines = PackedStringArray()
+	_math_raw_lines = PackedStringArray()
 	_reset_table()
 
 
@@ -149,7 +158,8 @@ func flush() -> void:
 		if not remaining.is_empty():
 			_process_line(remaining)
 	
-	# 收尾：单行表格、未闭合的表格、未结束的引用块
+	# 收尾：未闭合的公式块、单行表格、未闭合的表格、未结束的引用块
+	_flush_math_block()
 	_finish_pending_table_header()
 	_close_table()
 	_flush_quote()
@@ -209,10 +219,12 @@ func _process_line(p_line: String) -> void:
 			else:
 				_flush_quote()
 				_process_line(p_line)
+		_ParseState.MATH:
+			_process_math_line(p_line)
 
 
 # 处理 TEXT 模式下的行
-# 优先级：围栏 → 分隔线 → 表格 → 引用 → 列表 → 空行 → 普通文本
+# 优先级：围栏 → 块级公式 → 分隔线 → 表格 → 引用 → 列表 → 空行 → 普通文本
 func _process_text_line(p_line: String) -> void:
 	# 0. 缓冲中的表格首行 + 当前行不是表格行 → 按"单行表格"交付
 	# [为什么不是退回段落] 原实现是"首行即开启表格、遇到非表格行就闭合"，
@@ -241,6 +253,11 @@ func _process_text_line(p_line: String) -> void:
 	
 	if not fence_char.is_empty():
 		_enter_code_block(fence, info, fence_char)
+		return
+	
+	# 2.5 块级数学公式（$$...$$ / \[...\]）
+	# [为什么在围栏之后] 围栏内的 $$ 是代码内容，不能当公式解析
+	if _try_start_math_block(p_line):
 		return
 	
 	# 3. 分隔线（必须早于列表：`- - -` 两者都匹配，CommonMark 里算分隔线）
@@ -339,6 +356,7 @@ func _is_fenced_open_with_info(p_line: String, p_fence_char: String) -> bool:
 	if m:
 		var info: String = m.get_string(3).strip_edges()
 		return not info.is_empty()
+	
 	return false
 
 
@@ -346,6 +364,77 @@ func _is_fenced_open_with_info(p_line: String, p_fence_char: String) -> bool:
 func _fence_run_length(p_line: String, p_fence_char: String) -> int:
 	var text: String = p_line.strip_edges()
 	return text.length() - text.lstrip(p_fence_char).length()
+
+
+# 尝试把当前行作为块级公式的起始行处理；返回 true 表示已消费该行
+# 支持 $$...$$ 与 \[...\]，其中单行闭合（如 $$x=1$$）直接交付
+func _try_start_math_block(p_line: String) -> bool:
+	var trimmed: String = p_line.strip_edges()
+	var close_delim: String = ""
+	if trimmed.begins_with("$$"):
+		close_delim = "$$"
+	elif trimmed.begins_with("\\["):
+		close_delim = "\\]"
+	else:
+		return false
+	
+	# 开定界符长度均为 2（"$$" 与 "\["）
+	var rest: String = trimmed.substr(2)
+	var close_idx: int = rest.find(close_delim)
+	if close_idx != -1:
+		var content: String = rest.substr(0, close_idx)
+		var remainder: String = rest.substr(close_idx + close_delim.length()).strip_edges()
+		if not content.strip_edges().is_empty():
+			math_block.emit(content)
+		if not remainder.is_empty():
+			_process_text_line(remainder)
+		return true
+	
+	# 进入块级公式状态，等待后续行闭合
+	_state = _ParseState.MATH
+	_math_close_delim = close_delim
+	_math_raw_lines = PackedStringArray([p_line])
+	_math_lines = PackedStringArray()
+	if not rest.is_empty():
+		_math_lines.append(rest)
+	
+	return true
+
+
+# 块级公式状态下处理一行
+func _process_math_line(p_line: String) -> void:
+	var trimmed: String = p_line.strip_edges()
+	if trimmed.ends_with(_math_close_delim):
+		var content: String = trimmed.substr(0, trimmed.length() - _math_close_delim.length())
+		if not content.strip_edges().is_empty():
+			_math_lines.append(content)
+		var latex: String = "\n".join(_math_lines)
+		_math_lines = PackedStringArray()
+		_math_raw_lines = PackedStringArray()
+		_math_close_delim = ""
+		_state = _ParseState.TEXT
+		if not latex.strip_edges().is_empty():
+			math_block.emit(latex)
+		return
+	
+	_math_lines.append(p_line)
+	_math_raw_lines.append(p_line)
+
+
+# 流结束时仍未闭合的公式块 → 保守回退为普通文本行，避免吞掉孤立符号
+func _flush_math_block() -> void:
+	if _state != _ParseState.MATH:
+		return
+	
+	_state = _ParseState.TEXT
+	_math_close_delim = ""
+	
+	var raw_lines: PackedStringArray = _math_raw_lines
+	_math_raw_lines = PackedStringArray()
+	_math_lines = PackedStringArray()
+	
+	for line: String in raw_lines:
+		text_line.emit(line + "\n")
 
 
 # 该行是否为表格行（行首为 |，宽松判定：避免正文中出现的 | 被误判）

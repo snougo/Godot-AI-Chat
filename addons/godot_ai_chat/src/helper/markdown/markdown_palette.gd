@@ -12,20 +12,20 @@ extends RefCounted
 # --- Public Vars ---
 
 ## 正文文字色（供派生计算与外部取色，渲染层不直接使用）
-var text: Color = Color("#dce1e8")
+var text: Color = Color(0.917, 0.917, 0.917, 1.0)
 
 ## 标题文字色
-var heading: Color = Color("#ff729c")
+var heading: Color = Color(1.0, 0.641, 0.641, 1.0)
 ## 粗体文字色
-var bold: Color = Color("#94bcff")
+var bold: Color = Color("a2cbffff")
 ## 斜体文字色
-var italic: Color = Color("#569CD6")
+var italic: Color = Color("81caecff")
 ## 粗斜体文字色
 var bold_italic: Color = Color("#c792ea")
 ## 链接文字色
 var link: Color = Color("#B39DDB")
 ## 行内代码文字色
-var inline_code: Color = Color("#d2cf95")
+var inline_code: Color = Color("deddb4ff")
 
 ## 表格边框
 var table_border: Color = Color(0.36, 0.42, 0.5)

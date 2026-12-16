@@ -8,3 +8,4 @@ skill_name = "Scene Builder"
 description = "本技能用于创建 Godot 场景。包含场景创建、节点添加/删除/移动/重命名、节点属性获取/设置、资源文件创建/编辑以及截图检查等功能。
 "
 instruction_file = "res://addons/godot_ai_chat/skills/scene_builder/Skill.md"
+tools = Array[String](["uid://ujbfyiljk3xr", "uid://d326lrypl6qnf", "uid://b237hffvahso1", "uid://b5o8vrvo3s5vy", "uid://5tsd4jby5veh", "uid://cnhw8kbtmvugp", "uid://6ashpgdvdjn5", "uid://bo2jptb8dh0lf", "uid://71ehks6a2clq", "uid://d1jefsuctjaf2", "uid://b6me1x0ykbyhe", "uid://dcsoqegc033gu", "uid://bh0t1qx0q5ne0", "uid://b2ubvu5q0y2ml", "uid://blug1p36akfv2", "uid://kqfqli0c2268", "uid://8bts6eg3xpld", "uid://k4li2hjay6do", "uid://his5urx3up64", "uid://c0auvt5073vm8"])

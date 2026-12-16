@@ -11,6 +11,7 @@ extends FoldableContainer
 const MarkdownSegment := preload("res://addons/godot_ai_chat/src/helper/markdown/markdown_segment.gd")
 const MarkdownToBBCode := preload("res://addons/godot_ai_chat/src/helper/markdown/markdown_to_bbcode.gd")
 const MarkdownStreamParser := preload("res://addons/godot_ai_chat/src/helper/markdown/markdown_stream_parser.gd")
+const MathUnicodeFallback := preload("res://addons/godot_ai_chat/src/helper/markdown/math_unicode_fallback.gd")
 # 文本查看窗口（原生独立窗口，详见该脚本内说明）
 const TextViewerWindow := preload("res://addons/godot_ai_chat/src/core/ui/text_viewer_window.gd")
 
@@ -168,6 +169,7 @@ func _ready() -> void:
 	_parser.list_item.connect(_on_parser_list_item)
 	_parser.quote.connect(_on_parser_quote)
 	_parser.rule.connect(_on_parser_rule)
+	_parser.math_block.connect(_on_parser_math_block)
 	
 	if not _content_container:
 		# 等待一帧以确保节点就绪 (主要用于 Tool 模式下的实例化)
@@ -676,37 +678,6 @@ func _insert_reasoning_text(p_text: String) -> void:
 
 
 # 创建文本块 UI
-#func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabel:
-#	var rtl: RichTextLabel = RichTextLabel.new()
-#	rtl.bbcode_enabled = true
-#	rtl.fit_content = true
-#	rtl.selection_enabled = true
-#	rtl.focus_mode = Control.FOCUS_CLICK
-#	rtl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	
-	# 处理 URL 链接点击，打开系统默认浏览器
-	#rtl.meta_clicked.connect(func(p_meta: Variant):
-	#	if typeof(p_meta) == TYPE_STRING:
-	#		var url: String = p_meta as String
-	#		if url.begins_with("http://") or url.begins_with("https://"):
-	#			OS.shell_open(url)
-	#)
-	
-	#var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_initial_text, _palette)
-	#rtl.clear()
-	#_render_segments(rtl, segments)
-	
-	#if not p_initial_text.is_empty():
-	#	_is_first_text = false
-	# [P0] 原先这里还有一行用 rtl.text 判空白的 _previous_line_was_blank 初始化：
-	# rtl.text 是 BBCode 源串而非可见文本，判断不可靠；该状态由 _append_plain_line() 统一维护。
-	
-	#if not p_instant:
-	#	rtl.visible_characters = 0
-	#_content_container.add_child(rtl)
-	#return rtl
-
-# 创建文本块 UI
 func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabel:
 	var rtl: RichTextLabel = RichTextLabel.new()
 	rtl.bbcode_enabled = true
@@ -720,6 +691,9 @@ func _create_text_block(p_initial_text: String, p_instant: bool) -> RichTextLabe
 	# 悬停切换手型光标：让"这段文字可点"有可见反馈
 	rtl.meta_hover_started.connect(_on_meta_hover_changed.bind(rtl, true))
 	rtl.meta_hover_ended.connect(_on_meta_hover_changed.bind(rtl, false))
+	# 正文文字色：RichTextLabel 默认用主题的 default_color，不会读 _palette.text；
+	# 显式覆盖后，GAC_MarkdownPalette.text 才能真正控制正文颜色
+	rtl.add_theme_color_override("default_color", _palette.text)
 	
 	var segments: Array[MarkdownSegment] = MarkdownToBBCode.convert_line_to_segments(p_initial_text, _palette)
 	rtl.clear()
@@ -1070,35 +1044,6 @@ func _format_args_readable(p_value: Variant, p_indent: String = "") -> String:
 
 
 # 渲染一段 segments 到 RichTextLabel
-# [P3 合并] 连续的 PLAIN 片段先拼成字符串再一次性 append_text：一行文本通常被切成
-# 5~10 个片段，合并后 append_text 调用次数降到 1~3 次。
-# [特例] "[lb]"/"[rb]" 必须走 add_text：流式打字机下它们会被字面显示（既有踩坑记录）。
-#func _render_segments(p_rtl: RichTextLabel, p_segments: Array[MarkdownSegment]) -> void:
-#	var buffer: String = ""
-	
-	#for segment in p_segments:
-	#	if segment.kind == MarkdownToBBCode.SEGMENT_CODE:
-	#		if not buffer.is_empty():
-	#			p_rtl.append_text(buffer)
-	#			buffer = ""
-	#		p_rtl.push_color(_palette.inline_code)
-	#		p_rtl.add_text(segment.text)
-	#		p_rtl.pop()
-	#		continue
-		
-		# PLAIN
-		#if segment.text == "[lb]" or segment.text == "[rb]":
-		#	if not buffer.is_empty():
-		#		p_rtl.append_text(buffer)
-		#		buffer = ""
-		#	p_rtl.add_text("[" if segment.text == "[lb]" else "]")
-		#else:
-		#	buffer += segment.text
-	
-	#if not buffer.is_empty():
-	#	p_rtl.append_text(buffer)
-
-# 渲染一段 segments 到 RichTextLabel
 # [P3 合并] 连续的 PLAIN 片段先拼成字符串再一次性 flush：一行文本通常被切成
 # 5~10 个片段，合并后写入次数降到 1~3 次。
 # [特例] "[lb]"/"[rb]" 必须走 add_text：流式打字机下它们会被字面显示（既有踩坑记录）。
@@ -1112,6 +1057,17 @@ func _render_segments(p_rtl: RichTextLabel, p_segments: Array[MarkdownSegment]) 
 				buffer = ""
 			# 行内代码：路径段用链接色，其余保持行内代码色
 			_append_text_with_links(p_rtl, segment.text, true)
+			continue
+		
+		if segment.kind == MarkdownToBBCode.SEGMENT_MATH \
+				or segment.kind == MarkdownToBBCode.SEGMENT_MATH_DISPLAY:
+			if not buffer.is_empty():
+				_append_text_with_links(p_rtl, buffer)
+				buffer = ""
+			# 数学公式：降级为 Unicode 纯文本；add_text 不解析 BBCode，避免公式里的 [ ] 破坏标签栈
+			var math_text: String = MathUnicodeFallback.convert(segment.text)
+			if not math_text.is_empty():
+				p_rtl.add_text(math_text)
 			continue
 		
 		# PLAIN
@@ -1577,6 +1533,27 @@ func _on_parser_rule() -> void:
 		return
 	
 	rtl.append_text("[hr color=#%s height=1 width=100%%]\n" % _palette.table_border.to_html(false))
+	
+	_is_first_text = false
+	_previous_line_was_blank = false
+
+
+# 块级数学公式：按 Unicode 降级文本居中显示
+func _on_parser_math_block(p_latex: String) -> void:
+	_finish_typing()
+	_ensure_text_block(true)
+	
+	var rtl: RichTextLabel = _last_ui_node as RichTextLabel
+	if rtl == null:
+		return
+	
+	var fallback_text: String = MathUnicodeFallback.convert(p_latex)
+	if fallback_text.is_empty():
+		return
+	
+	rtl.append_text("[center]")
+	rtl.add_text(fallback_text)
+	rtl.append_text("[/center]\n")
 	
 	_is_first_text = false
 	_previous_line_was_blank = false

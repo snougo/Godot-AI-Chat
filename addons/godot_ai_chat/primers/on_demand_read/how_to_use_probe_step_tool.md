@@ -1,4 +1,4 @@
-# `ai_debug_probe_step` 使用说明
+# `debug_probe_step` 使用说明
 
 > 一次调用 = **推进 N 帧** + **按帧下指令** + **按帧采样** + **按帧断言**，返回这段时间里发生了什么。
 > 它是「帧」这个单位的唯一入口：时间就是帧号，不是秒。
@@ -7,9 +7,9 @@
 
 ## 1 调用前必须知道的四条
 
-1. **只对 `ai_debug_launch` 启动的游戏有效**。游戏侧的 `AiDebugProbe` 节点是前提；
+1. **只对 `debug_launch` 启动的游戏有效**。游戏侧的 `AiDebugProbe` 节点是前提；
    `run_game` / 手动 F5 起的游戏里没有它，调用会直接报错。
-   `ai_debug_launch` 现在会等到探针握手成功（最多 15 秒）才返回，返回值里带探针版本与支持的能力清单；
+   `debug_launch` 会等到探针握手成功（最多 15 秒）才返回，返回值里带探针版本与支持的能力清单；
    如果返回值说「没等到握手」，先看 `read_output`，等游戏起来再调 step。
 2. **一次调用期间，暂停控制权在探针手里**：开始时接管，结束时还回去。`auto_release_seconds` 只在
    **首次请求之前**生效——一旦发过 step，探针就一直持有暂停控制权到游戏结束（两次调用之间隔着模型
@@ -270,6 +270,12 @@
 - `sample` 是观测键，`path` 是该观测内部的路径（字符串用 `/` 分隔，也可以是数组）。
 - 每条断言都返回一行 `{kind:"check", pass, actual, expected, error}` 到 `results`。
 - 断言只活在本步：跨步要重新写。
+- **路径写法（实测易错）**：
+  - 查询结果按 `as` 标签存放，断言要写成 `标签/字段`，如 `wall_fixed/hit`，不能直接写 `hit`。
+  - `props` 的结构是 `{节点路径: {属性名: 值}}`，路径要写成数组 `["节点路径", "属性名"]`，不能写 `属性名/索引`。
+  - `moved` 等字段只在有输入或位移后才出现，开局断言前先用 `samples` 确认字段存在。
+- **检查时机**：跳跃、落地等状态需要先用 `samples` 观察时间线，再决定断言帧。`airborne_time` 在空中持续增长，只在落地后归零。
+- **射线方向**：`query` 的 `direction` 缺省是 -Z。撞墙检测应使用 `pose.wall_normal` 的反方向。
 
 #### `replay`（回归对拍）
 
@@ -394,7 +400,7 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 
 ### 8.4 走位 + 截图
 
-见 `how_to_get_screenshot_of_runtime_game.md` 第 11 节（含侦察循环与 `query` 配方）。
+见 `how_to_get_screenshot_for_game_runtime.md` 第 11 节（含侦察循环与 `query` 配方）。
 
 ---
 
@@ -422,12 +428,12 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 
 | 回执 | 含义 |
 |---|---|
-| `Error: no running game has an AiDebugProbe node. Launch one with ai_debug_launch.` | 游戏不是 `ai_debug_launch` 起的，或已经结束 |
+| `Error: no running game has an AiDebugProbe node. Launch one with debug_launch.` | 游戏不是 `debug_launch` 起的，或已经结束 |
 | `Error: the AI Debug Probe channel is not registered. ...` | 插件侧通道没注册（`godot_ai_chat` 未启用 / 探针模块缺失） |
 | `Error: this game's probe build does not support: ...` | 请求里有该 build 不认识的 plan/watch 键；回执同时列出它支持的键与探针版本 |
 | `Error: no reply from the game within X s. ...` | 发出去了，游戏在 `timeout` 内没走完这一帧（原因见 9.3）。回执会同时提示：长步进可能只是还没跑完，可以加大 `timeout` 再来一次 |
 | `Error: the game's probe has not finished starting (no capability handshake yet). ...` | 会话已建立但还没收到 hello（游戏仍在启动）。等一下就重试，不要当成版本不匹配 |
-| `Error: no reply: the probe session is gone ...` | 等待期间调试会话没了（游戏被停 / 调试器断开），重新 `ai_debug_launch` |
+| `Error: no reply: the probe session is gone ...` | 等待期间调试会话没了（游戏被停 / 调试器断开），重新 `debug_launch` |
 | `Error: a step is already running` | 上一步还没结束（游戏侧原话，工具原样转出）；多半就是 9.3 那种情况 |
 | `Error: the step stopped advancing: ...` | 游戏侧 watchdog 判定这一帧卡住了（如采样代码里出错） |
 
@@ -445,7 +451,7 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
   **「Ignore Error Breaks」（铃铛）没开**时，游戏主线程就停在那次中断里——探针**一帧都走不动**，
   但调试器通道还活着，所以后面的请求会一直回 `a step is already running`。
 - 先 `read_errors` 看这次运行有没有新的脚本错误，修掉它；或者把铃铛打开。
-- **然后重新 `ai_debug_launch`**：卡住的会话通常不会自己恢复。
+- **然后重新 `debug_launch`**：卡住的会话通常不会自己恢复。
 - 只有 debug 运行会这样；导出版本 / 没挂调试器时错误只打印，不会冻结。
 
 ---
@@ -487,7 +493,7 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 |---|---|
 | 手感、节奏、视效、音频、构图 | 真人 |
 | "好不好玩" | 真人 |
-| 只看一眼画面长什么样 | `how_to_get_screenshot_of_runtime_game.md` |
+| 只看一眼画面长什么样 | `how_to_get_screenshot_for_game_runtime.md` |
 | 编辑器里静止场景的渲染细节 | `capture_viewport_screenshot` |
 
 探针擅长的是「给定断言 → 构造帧脚本 → 验证 → 报告证据」。
