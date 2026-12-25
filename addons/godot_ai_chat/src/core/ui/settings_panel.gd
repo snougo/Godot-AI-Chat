@@ -59,6 +59,11 @@ var settings_resource: GAC_PluginSettingsConfig
 # --- Built-in Functions ---
 
 func _ready() -> void:
+	# 被编辑的场景实例（编辑器里打开 settings_panel.tscn）不执行初始化：
+	# 否则会把插件设置值（含 API Key）写进各控件属性，保存场景时落进 .tscn
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	_api_provider_label.text = "API Provider:"
 	_base_url_label.text = "Base Url:"
 	_base_url_label.tooltip_text = "openRouter: https://openrouter.ai/api\nOpenCode Go: https://opencode.ai/inference/go"

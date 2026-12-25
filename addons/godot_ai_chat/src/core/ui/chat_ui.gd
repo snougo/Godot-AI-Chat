@@ -112,6 +112,11 @@ var _has_connection_error: bool = false
 # --- Built-in Functions ---
 
 func _ready() -> void:
+	# 被编辑的场景实例（编辑器里打开 chat_ui.tscn）不执行初始化：
+	# 否则会把状态文案、Token 提示、会话下拉项等写进节点属性
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	_settings_panel_node.settings_saved.connect(_on_settings_save_button_pressed)
 	_file_dialog.file_selected.connect(_on_file_selected)
 	

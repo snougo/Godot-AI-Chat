@@ -57,6 +57,10 @@ var _bound_session_id: String = ""
 # --- Built-in Functions ---
 
 func _ready() -> void:
+	# 被编辑的场景实例不执行初始化（避免写入 HTTPRequest 节点属性）
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	if _http_request_node != null:
 		_http_request_node.timeout = 10.0
 

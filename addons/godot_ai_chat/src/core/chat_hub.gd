@@ -40,6 +40,11 @@ var _session_store: GAC_FileSessionStore
 # --- Built-in Functions ---
 
 func _ready() -> void:
+	# 被编辑的场景实例（编辑器里打开 chat_hub.tscn）不执行初始化：
+	# 否则运行时状态会写进节点属性，保存场景时污染 .tscn
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	# 组装根：在这里创建具体适配器，并把端口注入应用层。
 	_session_store = GAC_FileSessionStore.new()
 	_tool_catalog = GAC_FileToolCatalog.new()

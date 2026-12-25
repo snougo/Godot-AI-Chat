@@ -73,6 +73,10 @@ var _stream_rendered_ids: Dictionary = {}
 # --- Built-in Functions ---
 
 func _process(delta: float) -> void:
+	# 被编辑的场景实例不跑剔除/滚动逻辑（引用未注入时虽会早退，这里显式挡掉更清楚）
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	if not _scroll_signals_connected:
 		_ensure_scroll_signal_connected()
 	
