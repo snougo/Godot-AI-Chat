@@ -14,7 +14,8 @@ func _input(event: InputEvent) -> void:
 	# 在反向深度优先遍历中，本节点先于 SceneTreeDock 等编辑器节点收到事件。
 	# 清除全部键标识符使编辑器无法匹配任何快捷键。
 	if event is InputEventKey and event.pressed:
-		if not event.is_echo() and has_focus() and Engine.is_editor_hint():
+		if not event.is_echo() and has_focus() and Engine.is_editor_hint() \
+				and not GAC_ToolBox.is_in_edited_scene(self):
 			if not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
 				match event.keycode:
 					KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, \
@@ -32,16 +33,14 @@ func _input(event: InputEvent) -> void:
 						# unicode 保持不变 → TextEdit 正常插入字符
 
 
-# [Virtual] 检查是否可以放置拖拽数据
-# [param _at_position]: 拖拽位置 (未使用)
-# [param data]: 拖拽数据
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 	# 输入框不可编辑时拒绝投放：拖放走的是 Control 层机制，不经过 TextEdit.editable，
 	# 不拦截会让用户绕过 STOPPING / COMPRESSING / CONNECTING 状态的输入锁定
 	if not editable:
 		return false
 	
-	if typeof(data) != TYPE_DICTIONARY:
+	# 被编辑的场景预览里不接受投放：否则会把路径写进场景节点的 text 属性
+	if GAC_ToolBox.is_in_edited_scene(self):
 		return false
 	
 	# 检查拖拽的数据类型是否是 "files" (单个文件) 或 "files_and_dirs" (文件夹或多选)。

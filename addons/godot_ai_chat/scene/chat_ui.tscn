@@ -234,7 +234,7 @@ vertical_alignment = 1
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 0
-text = "Total Tokens: 0"
+text = "Total Tokens:"
 label_settings = SubResource("LabelSettings_yewlv")
 vertical_alignment = 1
 

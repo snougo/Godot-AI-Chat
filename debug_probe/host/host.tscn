@@ -4,5 +4,3 @@
 
 [node name="ProbeHost" type="Node" unique_id=1788897862]
 script = ExtResource("1_kv27d")
-game_scene_path = "res://hgi/demo/sponza_GI.scn"
-auto_release_seconds = 0.0

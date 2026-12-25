@@ -32,6 +32,26 @@ static var _tool_name_regex: RegEx = null
 
 # --- Public Functions ---
 
+## 判断节点是否属于编辑器里「打开编辑的场景」实例（预发预览实例）
+## [为什么需要它] 插件的 UI 脚本带 @tool，既在编辑器主屏里运行（插件本体），
+## 又会在用户打开 .tscn 时作为被编辑场景的实例运行，两者的 Engine.is_editor_hint() 都为 true。
+## 被编辑场景的实例若跑 _ready 会把运行时数据写进节点属性，保存场景时就会污染 .tscn。
+## [param p_node]: 待判断的节点
+static func is_in_edited_scene(p_node: Node) -> bool:
+	if p_node == null or not p_node.is_inside_tree():
+		return false
+	if not Engine.is_editor_hint():
+		return false
+	
+	# 遍历所有打开的场景根节点（多场景标签页时不止一个）
+	for scene_root: Node in EditorInterface.get_open_scene_roots():
+		if scene_root == null:
+			continue
+		if scene_root == p_node or scene_root.is_ancestor_of(p_node):
+			return true
+	return false
+
+
 ## 获取插件设置资源。如果文件不存在，则创建一个默认设置文件。
 static func get_plugin_settings() -> GAC_PluginSettingsConfig:
 	var plugin_settings: GAC_PluginSettingsConfig

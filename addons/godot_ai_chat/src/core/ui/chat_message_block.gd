@@ -158,6 +158,10 @@ func _notification(what: int) -> void:
 
 
 func _ready() -> void:
+	# 被编辑的场景实例不执行初始化（不绑解析器/折叠信号）
+	if GAC_ToolBox.is_in_edited_scene(self):
+		return
+	
 	_parser.text_line.connect(_on_parser_text_line)
 	_parser.blank.connect(_on_parser_blank)
 	_parser.code_start.connect(_on_parser_code_start)
