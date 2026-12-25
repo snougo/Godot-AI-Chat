@@ -5,6 +5,15 @@ extends GAC_BaseOpenAIProvider
 ## 处理标准的 OpenAI Chat Completions 格式请求，包括 SSE 解析、Tool Calls 拼装等。
 
 
+# --- Constants ---
+
+## 思考内容的候选字段名（按优先级）
+## - reasoning_content：DeepSeek / Kimi 等官方字段
+## - reasoning：OpenRouter / vLLM 等 OpenAI 兼容上游使用的字段
+## - reasoning_text：部分网关使用的字段
+const REASONING_FIELD_NAMES: Array[String] = ["reasoning_content", "reasoning", "reasoning_text"]
+
+
 # --- Public Functions ---
 
 ## 获取请求的 URL
@@ -83,8 +92,10 @@ func parse_non_stream_response(p_body_bytes: PackedByteArray) -> Dictionary:
 					"role": msg.get("role", "assistant")
 				}
 				
-				if msg.has("reasoning_content") and msg.reasoning_content is String:
-					result["reasoning_content"] = msg.reasoning_content
+				# 兼容 reasoning_content 之外的字段名（reasoning / reasoning_text / reasoning_details）
+				var reasoning_text: String = _extract_reasoning_text(msg)
+				if not reasoning_text.is_empty():
+					result["reasoning_content"] = reasoning_text
 				
 				# [修复 P3] 透传非流式 usage（Chat Completions 本身就是 prompt/completion 格式）
 				if json.has("usage") and json["usage"] is Dictionary:
@@ -137,10 +148,9 @@ func parse_stream_chunk(p_raw_chunk: Dictionary) -> GAC_LLMStreamDelta:
 	if raw_text is String and not (raw_text as String).is_empty():
 		result.content_delta = raw_text
 	
-	# 3. 提取思考 (Reasoning - Kimi/DeepSeek)
-	var raw_reasoning: Variant = delta.get("reasoning_content")
-	if raw_reasoning is String and not (raw_reasoning as String).is_empty():
-		result.reasoning_delta = raw_reasoning
+	# 3. 提取思考 (Reasoning - Kimi/DeepSeek 等)
+	# 兼容 reasoning_content / reasoning / reasoning_text / reasoning_details 多种字段名
+	result.reasoning_delta = _extract_reasoning_text(delta)
 	
 	# 4. 提取工具 (Tool Calls - 流式拼装，同一 index 视为同一槽位)
 	var raw_tool_calls: Variant = delta.get("tool_calls")
@@ -153,6 +163,33 @@ func parse_stream_chunk(p_raw_chunk: Dictionary) -> GAC_LLMStreamDelta:
 
 
 # --- Private Functions ---
+
+# 从 delta / message 字典中提取思考文本
+# 兼容多种上游字段名与结构：
+# - String 字段：reasoning_content / reasoning / reasoning_text
+# - Array 结构：reasoning_details（元素为 {"text": ...} 或 {"summary": ...}）
+# [param p_dict]: 流式 delta 或非流式 message 字典
+# [return]: 提取到的思考文本；没有则返回空串
+func _extract_reasoning_text(p_dict: Dictionary) -> String:
+	for field_name: String in REASONING_FIELD_NAMES:
+		var raw_value: Variant = p_dict.get(field_name)
+		if raw_value is String and not (raw_value as String).is_empty():
+			return raw_value
+	
+	var raw_details: Variant = p_dict.get("reasoning_details")
+	if raw_details is Array:
+		var parts: PackedStringArray = PackedStringArray()
+		for raw_item: Variant in (raw_details as Array):
+			if not raw_item is Dictionary:
+				continue
+			var item: Dictionary = raw_item
+			var text: String = String(item.get("text", item.get("summary", "")))
+			if not text.is_empty():
+				parts.append(text)
+		return "".join(parts)
+	
+	return ""
+
 
 # 将单个 tool_calls 增量翻译为槽位增量
 # 槽位键固定使用 index：Chat Completions 保证同一轮内 index 稳定且互异

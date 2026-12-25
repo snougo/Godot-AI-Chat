@@ -33,6 +33,10 @@ const Utf8Helper := preload("res://addons/godot_ai_chat/src/helper/utf8_helper.g
 # 超过该时长仍未结束只打印一次告警，不做阻塞等待，也不放弃对该任务的回收
 const CLEANUP_WARN_MSEC: int = 1000
 
+# [调试开关] 开启后会把「含思考相关字段」的原始数据块打印到输出面板，
+# 用来判断思考内容缺失是上游没下发还是插件没解析。排查完请改回 false。
+const DEBUG_LOG_REASONING_CHUNKS: bool = false
+
 
 # --- Public Vars ---
 
@@ -188,6 +192,11 @@ func _deliver_chunk_on_main_thread(p_json: Dictionary) -> void:
 	if _is_settled:
 		return
 	
+	if DEBUG_LOG_REASONING_CHUNKS:
+		var raw_text: String = JSON.stringify(p_json)
+		if raw_text.find("reasoning") != -1 or raw_text.find("thinking") != -1 or raw_text.find("\"thought\"") != -1:
+			print("[StreamRequest][reasoning-debug] " + raw_text.substr(0, 800))
+	
 	# 告知主线程已收到服务端响应数据（即便首个块是 message_start 等元数据，也续期一次首包等待）
 	if _provider != null:
 		var delta: GAC_LLMStreamDelta = _provider.parse_stream_chunk(p_json)
@@ -301,8 +310,11 @@ func _thread_task() -> void:
 	
 	# 2. 连接服务器
 	var tls_opts: TLSOptions = TLSOptions.client() if protocol == "https" else null
+	var t_connect_begin: int = Time.get_ticks_msec()
+	GAC_Logger.debug("StreamRequest: connecting to %s://%s:%d" % [protocol, host, port], "Network")
 	err = client.connect_to_host(host, port, tls_opts)
 	if err != OK:
+		GAC_Logger.warn("StreamRequest: connect_to_host rejected. target=%s://%s:%d error=%s" % [protocol, host, port, error_string(err)], "Network")
 		_emit_failure("Connection failed: %s" % error_string(err))
 		client.close()
 		return
@@ -324,6 +336,7 @@ func _thread_task() -> void:
 	GAC_Logger.debug("StreamRequest: connect phase finished in %d ms, status=%d" % [Time.get_ticks_msec() - t_serialized, client.get_status()])
 	
 	if client.get_status() != HTTPClient.STATUS_CONNECTED:
+		GAC_Logger.warn("StreamRequest: connection failed. target=%s://%s:%d status=%d (%s) elapsed=%d ms" % [protocol, host, port, client.get_status(), _http_status_to_text(client.get_status()), Time.get_ticks_msec() - t_connect_begin], "Network")
 		_emit_failure("Could not connect. Status: %d" % client.get_status())
 		client.close()
 		return
@@ -409,8 +422,12 @@ func _thread_task() -> void:
 		
 		client.poll()
 		
+		# [Fix] poll() 可能把状态从 BODY 改成 CONNECTION_ERROR / DISCONNECTED 等，
+		# 此时再调 read_response_body_chunk() 会触发引擎的 "Condition "status != STATUS_BODY" is true" 报错
 		var current_status: HTTPClient.Status = client.get_status()
-		var chunk: PackedByteArray = client.read_response_body_chunk()
+		var chunk: PackedByteArray = PackedByteArray()
+		if current_status == HTTPClient.STATUS_BODY:
+			chunk = client.read_response_body_chunk()
 		
 		if chunk.size() > 0:
 			_incoming_byte_buffer.append_array(chunk)
@@ -451,7 +468,7 @@ func _thread_task() -> void:
 		HTTPClient.STATUS_CONNECTION_ERROR,
 		HTTPClient.STATUS_TLS_HANDSHAKE_ERROR
 	]:
-		_emit_failure("Stream connection error (HTTPClient status: %d)." % end_status)
+		_emit_failure(_stream_connection_error_message(end_status))
 		return
 	
 	# 交由主线程排在所有已投递的 _deliver_chunk_on_main_thread 之后统一校验流是否完整结束
@@ -565,6 +582,7 @@ func _should_stop() -> bool:
 	_stop_flag_lock.lock()
 	var result: bool = _stop_flag
 	_stop_flag_lock.unlock()
+	
 	return result
 
 
@@ -579,4 +597,48 @@ func _parse_retry_after(p_client: HTTPClient) -> float:
 		if value.is_valid_float():
 			return maxf(value.to_float(), 0.0)
 		return -1.0
+	
 	return -1.0
+
+
+func _http_status_to_text(p_status: int) -> String:
+	match p_status:
+		HTTPClient.STATUS_DISCONNECTED:
+			return "DISCONNECTED"
+		HTTPClient.STATUS_RESOLVING:
+			return "RESOLVING"
+		HTTPClient.STATUS_CANT_RESOLVE:
+			return "CANT_RESOLVE"
+		HTTPClient.STATUS_CONNECTING:
+			return "CONNECTING"
+		HTTPClient.STATUS_CANT_CONNECT:
+			return "CANT_CONNECT"
+		HTTPClient.STATUS_CONNECTED:
+			return "CONNECTED"
+		HTTPClient.STATUS_REQUESTING:
+			return "REQUESTING"
+		HTTPClient.STATUS_BODY:
+			return "BODY"
+		HTTPClient.STATUS_CONNECTION_ERROR:
+			return "CONNECTION_ERROR"
+		HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			return "TLS_HANDSHAKE_ERROR"
+	
+	return "UNKNOWN(%d)" % p_status
+
+
+# 将流式读取阶段的连接异常状态转换为面向用户的可读文案
+# [param p_status]: 流循环结束时 HTTPClient 的状态
+# [return]: 面向用户的错误消息
+func _stream_connection_error_message(p_status: HTTPClient.Status) -> String:
+	match p_status:
+		HTTPClient.STATUS_CONNECTION_ERROR:
+			return "Stream interrupted: the connection was reset while the model was responding (HTTPClient status: %d). This is usually caused by network instability, or by a proxy/gateway closing the connection (e.g. idle or max-duration timeout). Please retry." % p_status
+		HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			return "Stream connection error: TLS handshake with the server failed (HTTPClient status: %d). Check the network/proxy settings and retry." % p_status
+		HTTPClient.STATUS_CANT_RESOLVE:
+			return "Stream connection error: could not resolve the server hostname (HTTPClient status: %d). Check the network and DNS settings." % p_status
+		HTTPClient.STATUS_CANT_CONNECT:
+			return "Stream connection error: could not connect to the server (HTTPClient status: %d). Check the network and endpoint address." % p_status
+	
+	return "Stream connection error (HTTPClient status: %d)." % p_status

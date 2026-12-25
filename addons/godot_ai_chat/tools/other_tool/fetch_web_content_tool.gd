@@ -1,10 +1,10 @@
 extends GAC_EditorTool
 
-## 网页内容抓取与提取工具
-##
-## 使用 HTTPClient（无需场景树）+ 内建 HTML 解析器实现，不依赖任何第三方插件。
-## 支持 CSS 选择器定位内容、自动正文检测、字符集嗅探、Content-Encoding 解压、
-## 分阶段超时与短期缓存。
+# 网页内容抓取与提取工具
+#
+# 使用 HTTPClient（无需场景树）+ 内建 HTML 解析器实现，不依赖任何第三方插件。
+# 支持 CSS 选择器定位内容、自动正文检测、字符集嗅探、Content-Encoding 解压、
+# 分阶段超时与短期缓存。
 
 
 # --- Constants ---
@@ -16,27 +16,30 @@ const POLL_DELAY: float = 0.01
 const MAX_REDIRECTS: int = 5
 const MAX_RETRIES: int = 1
 
-## 响应体大小上限（字节），同时用于解压后的输出上限保护
+# 响应体大小上限（字节），同时用于解压后的输出上限保护
 const MAX_BODY_BYTES: int = 6 * 1024 * 1024
+
+# 字符集嗅探时 <meta charset> 的扫描范围（字节）：长 <head> 的 meta 可能超过 2KB
+const META_SNIFF_BYTES: int = 8192
 
 # 同一 URL 的抓取结果缓存时长（秒）与条目数上限
 const CACHE_TTL_SEC: float = 300.0
 const CACHE_MAX_ENTRIES: int = 4
 const CACHE_ENTRY_MAX_CHARS: int = 512 * 1024
 
-## 正文少于该字符数即视为抓取失败（反爬 / 需登录 / JS 渲染）
-## 若真实短内容被误判为失败，调小此值即可
+# 正文少于该字符数即视为抓取失败（反爬 / 需登录 / JS 渲染）
+# 若真实短内容被误判为失败，调小此值即可
 const MIN_CONTENT_CHARS: int = 200
 
 # 正文短于该值且页面标记很大时，提示可能是 JS 渲染页面
 const SPARSE_CONTENT_CHARS: int = 1000
 const SPARSE_PAGE_BYTES: int = 200000
 
-## 失败信息中携带的正文预览长度
+# 失败信息中携带的正文预览长度
 const PREVIEW_CHARS: int = 300
 
-## 反爬 / 风控页面的特征标记（仅用于失败路径，不会误伤正常抓取）
-## 匹配对象是"标题 + 正文前 4KB"，全部小写
+# 反爬 / 风控页面的特征标记（仅用于失败路径，不会误伤正常抓取）
+# 匹配对象是"标题 + 正文前 4KB"，全部小写
 const ANTIBOT_MARKERS: Array[String] = [
 	"验证码", "请输入验证码", "安全验证", "人机验证", "滑动验证",
 	"访问过于频繁", "访问受限", "just a moment", "attention required",
@@ -52,6 +55,17 @@ const CANDIDATE_KEYWORDS: Array[String] = [
 	"markdown-body", "doc-content", "content", "main", "article", "post"
 ]
 
+# 块级标签：提取文本时在其前后换行
+# 未列出的标签按行内元素处理，与行内文本拼在同一行
+const BLOCK_TAGS: Array[String] = [
+	"address", "article", "aside", "blockquote", "body", "caption", "center",
+	"dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset",
+	"figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
+	"h5", "h6", "header", "hgroup", "hr", "html", "li", "main", "menu",
+	"nav", "ol", "p", "pre", "section", "summary", "table", "tbody",
+	"td", "tfoot", "th", "thead", "tr", "ul",
+]
+
 # 正文候选打分权重
 const PARAGRAPH_BONUS: float = 40.0
 const MIN_CANDIDATE_CHARS: int = 120
@@ -64,22 +78,23 @@ const MIN_BLOCK_LINK_DENSITY: float = 0.5
 const MIN_BLOCK_LINK_COUNT: int = 3
 const MIN_BLOCK_CHARS: int = 50
 
-## 正文节点自身链接密度 ≥ 该值时视为"目录页 / 列表页"，禁用过滤以免清空正文
+# 正文节点自身链接密度 ≥ 该值时视为"目录页 / 列表页"，禁用过滤以免清空正文
 const MAX_CONTENT_LINK_DENSITY: float = 0.6
 
-## 模拟浏览器 UA，避免被 Cloudflare 等 WAF 直接拦截
+# 模拟浏览器 UA，避免被 Cloudflare 等 WAF 直接拦截
 const BROWSER_UA: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-## 解析期直接丢弃的噪音标签（整棵子树不进 DOM）
+# 解析期直接丢弃的噪音标签（整棵子树不进 DOM）
 const NOISE_TAGS: Array[String] = [
 	"script", "style", "nav", "footer", "header", "aside",
 	"noscript", "iframe", "svg", "template", "form", "button", "select", "canvas"
 ]
 
-## 需要折叠为普通空格的"类空格"字符集合（正则字符类内容）
-## 覆盖：ASCII 空白、不换行空格 U+00A0、Unicode 空格 U+2000–U+200B、U+202F、U+205F、
-## 全角空格 U+3000、零宽 BOM U+FEFF
-const BLANK_CHARS: String = " \\t\\f\\v\\x{00A0}\\x{2000}-\\x{200B}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}"
+# 需要折叠为普通空格的"类空格"字符集合（正则字符类内容）
+# 覆盖：ASCII 空白、不换行空格 U+00A0、Unicode 空格 U+2000–U+200B、U+202F、U+205F、
+# 全角空格 U+3000、零宽 BOM U+FEFF
+# 注意：不要用 \v 表示垂直制表符——PCRE2 中 \v 会匹配换行符 \n，会把正文所有换行吞掉
+const BLANK_CHARS: String = " \\t\\f\\x{000B}\\x{00A0}\\x{2000}-\\x{200B}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}"
 
 
 # --- Private Vars ---
@@ -92,7 +107,7 @@ static var _fetch_cache: Dictionary = {}
 
 func _init() -> void:
 	tool_name = "fetch_web_content"
-	tool_description = "Fetches a web page and extracts its main text content. JavaScript-rendered pages are not supported."
+	tool_description = "Local web fetch tool (local HTTP, no credits, no JavaScript). Returns plain text. Use when `tavily_fetch_web_content` fails or unavailable; supports CSS content_selector."
 
 
 # --- Public Functions ---
@@ -188,6 +203,8 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 	if raw_text.length() < MIN_CONTENT_CHARS:
 		return GAC_ToolResult.fail(_build_short_content_error(final_url, status_code, content_type, title, body, raw_text))
 	
+	# 稀疏提示必须用截断前的长度判断：否则 max_length < SPARSE_CONTENT_CHARS 时会必然误报
+	var extracted_length: int = raw_text.length()
 	raw_text = _truncate(raw_text, max_length)
 	
 	# 7. 组装输出
@@ -196,7 +213,7 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 		head_parts.append("Page Title: %s" % title)
 	if final_url != url:
 		head_parts.append("Source URL: %s" % final_url)
-	if raw_text.length() < SPARSE_CONTENT_CHARS and body.length() > SPARSE_PAGE_BYTES:
+	if extracted_length < SPARSE_CONTENT_CHARS and body.length() > SPARSE_PAGE_BYTES:
 		head_parts.append("Note: the extracted text is very short while the page markup is large; this page likely renders its content with JavaScript, which this tool cannot execute.")
 	
 	if head_parts.is_empty():
@@ -367,7 +384,15 @@ func _http_get(p_url: String) -> Dictionary:
 	client.close()
 	
 	# 阶段 4：解压 + 字符集解码
-	var payload: PackedByteArray = _decompress_body(raw_bytes, content_encoding)
+	var decompressed: Dictionary = _decompress_body(raw_bytes, content_encoding)
+	if not decompressed.get("ok", false):
+		return {
+			"success": false,
+			"error": "%s for %s" % [str(decompressed.get("error", "Failed to decompress response body.")), p_url],
+			"retryable": false
+		}
+	
+	var payload: PackedByteArray = decompressed.get("data", PackedByteArray())
 	var charset: String = _detect_charset(payload, content_type)
 	
 	return {
@@ -473,16 +498,18 @@ func _parse_url(p_url: String) -> Dictionary:
 # --- Private Functions: Decoding ---
 
 # 按 Content-Encoding 逆序解压（支持 gzip / deflate / br）
-func _decompress_body(p_data: PackedByteArray, p_content_encoding: String) -> PackedByteArray:
+# 返回 {ok: bool, data: PackedByteArray, error: String}
+func _decompress_body(p_data: PackedByteArray, p_content_encoding: String) -> Dictionary:
 	if p_data.is_empty() or p_content_encoding.is_empty():
-		return p_data
+		return {"ok": true, "data": p_data, "error": ""}
 	
 	var encodings: PackedStringArray = p_content_encoding.to_lower().split(",", false)
 	var result: PackedByteArray = p_data
 	
 	for index in range(encodings.size() - 1, -1, -1):
+		var encoding: String = encodings[index].strip_edges()
 		var mode: int = -1
-		match encodings[index].strip_edges():
+		match encoding:
 			"gzip", "x-gzip":
 				mode = FileAccess.COMPRESSION_GZIP
 			"br":
@@ -493,14 +520,48 @@ func _decompress_body(p_data: PackedByteArray, p_content_encoding: String) -> Pa
 		if mode == -1:
 			continue
 		
+		# 有的服务器声明了 gzip 却发送明文：魔数不符时按未压缩继续，免得白解一次
+		if encoding in ["gzip", "x-gzip"] and not _has_gzip_magic(result):
+			continue
+		
 		var decoded: PackedByteArray = result.decompress_dynamic(MAX_BODY_BYTES, mode)
 		if decoded.is_empty():
-			# 解压失败（例如服务器实际未压缩）——回退原始数据
-			return p_data
+			# 解压失败：若原始数据看起来就是文本（服务器谎报压缩），按未压缩继续
+			if index == encodings.size() - 1 and _looks_like_plain_text(result):
+				break
+			
+			# 不能把压缩字节交给文本解码器：那会刷出大量 "Unicode parsing error"
+			return {
+				"ok": false,
+				"data": PackedByteArray(),
+				"error": "Failed to decompress response body (Content-Encoding: %s)" % p_content_encoding
+			}
 		
 		result = decoded
 	
-	return result
+	return {"ok": true, "data": result, "error": ""}
+
+
+# 是否为 gzip 魔数（0x1F 0x8B）
+func _has_gzip_magic(p_data: PackedByteArray) -> bool:
+	return p_data.size() >= 2 and p_data[0] == 0x1F and p_data[1] == 0x8B
+
+
+# 粗略判断字节流是否像未压缩的文本（解压失败时的回退判定，避免把二进制喂给文本解码器）
+func _looks_like_plain_text(p_bytes: PackedByteArray) -> bool:
+	var length: int = mini(p_bytes.size(), 1024)
+	if length <= 0:
+		return false
+	
+	var control_count: int = 0
+	for index in length:
+		var byte: int = p_bytes[index]
+		if byte == 0:
+			return false
+		if byte < 0x09 or (byte > 0x0D and byte < 0x20 and byte != 0x1B):
+			control_count += 1
+	
+	return control_count * 20 < length
 
 
 # 字符集嗅探：Content-Type → BOM → <meta charset> → 默认 UTF-8
@@ -516,10 +577,16 @@ func _detect_charset(p_bytes: PackedByteArray, p_content_type: String) -> String
 	if p_bytes.size() >= 2 and p_bytes[0] == 0xFE and p_bytes[1] == 0xFF:
 		return "utf-16be"
 	
-	# HTML meta 嗅探：前 2KB（各主流编码的 ASCII 区段兼容）
-	var head_length: int = mini(p_bytes.size(), 2048)
-	var head_text: String = p_bytes.slice(0, head_length).get_string_from_ascii().to_lower()
-	var from_meta: String = _extract_charset(head_text)
+	# HTML meta 嗅探：前 8KB（各主流编码的 ASCII 区段兼容）；
+	# 遇到 NUL 即截断，避免把二进制数据交给 get_string_from_ascii()
+	var head_length: int = mini(p_bytes.size(), META_SNIFF_BYTES)
+	var head_bytes: PackedByteArray = p_bytes.slice(0, head_length)
+	var nul_index: int = head_bytes.find(0)
+	if nul_index != -1:
+		head_bytes = head_bytes.slice(0, nul_index)
+	
+	var head_text: String = head_bytes.get_string_from_ascii().to_lower()
+	var from_meta: String = _extract_meta_charset(head_text)
 	if not from_meta.is_empty():
 		return from_meta
 	
@@ -562,6 +629,18 @@ func _extract_charset(p_text: String) -> String:
 	return p_text.substr(start, cursor - start).strip_edges()
 
 
+# 从 <meta> 标签中取出声明的字符集，避免命中脚本 / 链接里的 "charset" 字样
+# 支持 <meta charset="gbk"> 与 <meta http-equiv="Content-Type" content="text/html; charset=gbk">
+func _extract_meta_charset(p_head_text: String) -> String:
+	var charset_reg := RegEx.new()
+	charset_reg.compile("(?i)<meta[^>]*?charset\\s*=\\s*[\"']?\\s*([a-z0-9][a-z0-9_\\-]*)")
+	var matched: RegExMatch = charset_reg.search(p_head_text)
+	if matched == null:
+		return ""
+	
+	return matched.get_string(1).strip_edges()
+
+
 # 按编码名解码字节流
 func _decode_body(p_bytes: PackedByteArray, p_charset: String) -> String:
 	if p_bytes.is_empty():
@@ -571,34 +650,267 @@ func _decode_body(p_bytes: PackedByteArray, p_charset: String) -> String:
 	if charset.is_empty():
 		charset = "utf-8"
 	
+	# UTF-16 必须先按码元解码：_strip_nul_bytes() 会破坏它的字节对
+	if charset in ["utf-16", "utf-16le", "utf-16be", "utf16"]:
+		var utf16_text: String = _decode_utf16(p_bytes, charset == "utf-16be")
+		return utf16_text if not utf16_text.is_empty() else _decode_utf8(_strip_nul_bytes(p_bytes))
+	
+	# 文本里不会出现 NUL：保留它会让解码器打印 "Unexpected NUL character" 并截断后续内容
+	var data: PackedByteArray = _strip_nul_bytes(p_bytes)
+	
 	match charset:
 		"utf-8", "utf8":
-			return _decode_utf8(p_bytes)
-		"utf-16", "utf-16le", "utf-16be", "utf16":
-			var utf16_text: String = p_bytes.get_string_from_utf16()
-			return utf16_text if not utf16_text.is_empty() else _decode_utf8(p_bytes)
+			return _decode_utf8(data)
 		"us-ascii", "ascii":
-			return p_bytes.get_string_from_ascii()
+			return data.get_string_from_ascii()
 		"iso-8859-1", "iso8859-1", "latin1", "latin-1":
 			# Godot 的 ASCII 解码即为 latin-1 的逐字节映射
-			return p_bytes.get_string_from_ascii()
+			return data.get_string_from_ascii()
 	
 	# 其余编码交给系统多字节解码（Windows 用 .NET 代码页名，Linux/macOS 走 libiconv 名）
 	for candidate in _multibyte_names(charset):
-		var decoded: String = p_bytes.get_string_from_multibyte_char(candidate)
+		var decoded: String = data.get_string_from_multibyte_char(candidate)
 		if not decoded.is_empty():
 			return decoded
 	
-	return _decode_utf8(p_bytes)
+	return _decode_utf8(data)
 
 
-# UTF-8 优先、失败回退 latin-1
+# UTF-8 解码：先校验字节合法才调用 get_string_from_utf8()
+# （遇到非法序列时它会为每一处打印 "Unicode parsing error ..."，并把字节替换成 U+FFFD）
+# 非法时：零星坏字节 → 替换成 '?' 后按 UTF-8 解码；大量坏字节 → 按 GB18030 / Latin-1 兜底
 func _decode_utf8(p_bytes: PackedByteArray) -> String:
-	var text: String = p_bytes.get_string_from_utf8()
-	if text.is_empty() and not p_bytes.is_empty():
-		text = p_bytes.get_string_from_ascii()
+	if p_bytes.is_empty():
+		return ""
 	
-	return text.trim_prefix("\uFEFF")
+	if _is_valid_utf8(p_bytes):
+		return p_bytes.get_string_from_utf8().trim_prefix("\uFEFF")
+	
+	var repaired: Dictionary = _repair_utf8(p_bytes)
+	var invalid_bytes: int = int(repaired["invalid"])
+	
+	# 主体是合法 UTF-8，只有零星坏字节（服务端截断等）：保持 UTF-8，坏字节换成 '?'
+	if invalid_bytes * 20 <= p_bytes.size():
+		var sanitized: PackedByteArray = repaired["data"]
+		return sanitized.get_string_from_utf8().trim_prefix("\uFEFF")
+	
+	# 大量非法字节：多半是未声明编码的 GBK / GB18030 页面
+	if _looks_like_gbk(p_bytes):
+		var gb_text: String = p_bytes.get_string_from_multibyte_char("GB18030")
+		if not gb_text.is_empty():
+			return gb_text
+	
+	# 最终兜底：Latin-1 逐字节映射，不产生任何解析错误（可能乱码，但不会刷屏）
+	return p_bytes.get_string_from_ascii()
+
+
+# 严格校验 UTF-8 字节序列（Unicode 标准的 well-formed 规则）
+func _is_valid_utf8(p_bytes: PackedByteArray) -> bool:
+	var size: int = p_bytes.size()
+	var index: int = 0
+	
+	while index < size:
+		if p_bytes[index] <= 0x7F:
+			index += 1
+			continue
+		
+		var sequence_length: int = _utf8_sequence_length(p_bytes, index)
+		if sequence_length == 0:
+			return false
+		
+		index += sequence_length
+	
+	return true
+
+
+# 读取 p_index 处一个合法 UTF-8 序列的长度；非法时返回 0
+func _utf8_sequence_length(p_bytes: PackedByteArray, p_index: int) -> int:
+	var size: int = p_bytes.size()
+	var first: int = p_bytes[p_index]
+	
+	if first <= 0x7F:
+		return 1
+	
+	var sequence_length: int = 0
+	var second_min: int = 0x80
+	var second_max: int = 0xBF
+	
+	if first >= 0xC2 and first <= 0xDF:
+		sequence_length = 2
+	elif first == 0xE0:
+		sequence_length = 3
+		second_min = 0xA0
+	elif (first >= 0xE1 and first <= 0xEC) or first == 0xEE or first == 0xEF:
+		sequence_length = 3
+	elif first == 0xED:
+		sequence_length = 3
+		second_max = 0x9F
+	elif first == 0xF0:
+		sequence_length = 4
+		second_min = 0x90
+	elif first >= 0xF1 and first <= 0xF3:
+		sequence_length = 4
+	elif first == 0xF4:
+		sequence_length = 4
+		second_max = 0x8F
+	else:
+		# 0x80–0xBF 是游离的续字节，0xC0/0xC1 是 overlong 前导，0xF5–0xFF 超出 Unicode 范围
+		return 0
+	
+	if p_index + sequence_length > size:
+		return 0
+	
+	var second: int = p_bytes[p_index + 1]
+	if second < second_min or second > second_max:
+		return 0
+	
+	for offset in range(2, sequence_length):
+		var continuation: int = p_bytes[p_index + offset]
+		if continuation < 0x80 or continuation > 0xBF:
+			return 0
+	
+	return sequence_length
+
+
+# 修复 UTF-8 字节流：合法序列原样保留，非法字节逐个替换为 '?'，返回 {data, invalid}
+func _repair_utf8(p_bytes: PackedByteArray) -> Dictionary:
+	var size: int = p_bytes.size()
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(size)
+	var write_index: int = 0
+	var invalid_count: int = 0
+	var index: int = 0
+	
+	while index < size:
+		var first: int = p_bytes[index]
+		if first <= 0x7F:
+			data[write_index] = first
+			write_index += 1
+			index += 1
+			continue
+		
+		var sequence_length: int = _utf8_sequence_length(p_bytes, index)
+		if sequence_length == 0:
+			data[write_index] = 0x3F
+			write_index += 1
+			invalid_count += 1
+			index += 1
+			continue
+		
+		for offset in sequence_length:
+			data[write_index + offset] = p_bytes[index + offset]
+		
+		write_index += sequence_length
+		index += sequence_length
+	
+	return {"data": data.slice(0, write_index), "invalid": invalid_count}
+
+
+# 去掉字节流中的 NUL：HTML 文本不需要 NUL，保留它会让解码器报
+# "Unexpected NUL character" 并截断后续内容
+func _strip_nul_bytes(p_bytes: PackedByteArray) -> PackedByteArray:
+	if p_bytes.find(0) == -1:
+		return p_bytes
+	
+	var cleaned: PackedByteArray = PackedByteArray()
+	cleaned.resize(p_bytes.size())
+	var write_index: int = 0
+	for byte in p_bytes:
+		if byte != 0:
+			cleaned[write_index] = byte
+			write_index += 1
+	
+	return cleaned.slice(0, write_index)
+
+
+# 粗略判断字节流是否符合 GBK / GB18030 的字节结构
+# 用于非法 UTF-8 内容的中文编码兜底（Windows-125x 等单字节编码会在此被排除）
+func _looks_like_gbk(p_bytes: PackedByteArray) -> bool:
+	var size: int = p_bytes.size()
+	var index: int = 0
+	var multibyte_count: int = 0
+	
+	while index < size:
+		var first: int = p_bytes[index]
+		if first <= 0x7F:
+			index += 1
+			continue
+		if first < 0x81 or first > 0xFE or index + 1 >= size:
+			return false
+		
+		var second: int = p_bytes[index + 1]
+		if second >= 0x40 and second <= 0xFE and second != 0x7F:
+			multibyte_count += 1
+			index += 2
+			continue
+		
+		# GB18030 四字节形式：0x81-0xFE、0x30-0x39、0x81-0xFE、0x30-0x39
+		if second >= 0x30 and second <= 0x39 and index + 3 < size:
+			var third: int = p_bytes[index + 2]
+			var fourth: int = p_bytes[index + 3]
+			if third >= 0x81 and third <= 0xFE and fourth >= 0x30 and fourth <= 0x39:
+				multibyte_count += 1
+				index += 4
+				continue
+		
+		return false
+	
+	return multibyte_count > 0
+
+
+# UTF-16 解码：先校验码元（含代理对），非法时不调用 get_string_from_utf16()
+# （它会为非法代理对打印 "Unpaired lead/trail surrogate" 错误）
+func _decode_utf16(p_bytes: PackedByteArray, p_is_big_endian: bool) -> String:
+	var data: PackedByteArray = p_bytes
+	var has_bom: bool = data.size() >= 2 and (
+		(data[0] == 0xFF and data[1] == 0xFE) or (data[0] == 0xFE and data[1] == 0xFF)
+	)
+	
+	if p_is_big_endian and not has_bom:
+		# get_string_from_utf16() 缺少 BOM 时按小端解码，大端数据先交换字节序
+		data = data.duplicate()
+		data.bswap16()
+	
+	var is_big_endian: bool = data.size() >= 2 and data[0] == 0xFE and data[1] == 0xFF
+	if not _is_valid_utf16(data, is_big_endian):
+		return ""
+	
+	return data.get_string_from_utf16().trim_prefix("\uFEFF")
+
+
+# 校验 UTF-16 字节序列：长度为偶数、代理对必须成对出现、不允许 NUL 码元
+func _is_valid_utf16(p_bytes: PackedByteArray, p_big_endian: bool) -> bool:
+	var size: int = p_bytes.size()
+	if size < 2 or size % 2 != 0:
+		return false
+	
+	var index: int = 0
+	while index < size:
+		var unit: int = _read_utf16_unit(p_bytes, index, p_big_endian)
+		if unit == 0:
+			return false
+		if unit >= 0xD800 and unit <= 0xDBFF:
+			# 高代理码元后必须紧跟低代理码元
+			if index + 3 >= size:
+				return false
+			var next: int = _read_utf16_unit(p_bytes, index + 2, p_big_endian)
+			if next < 0xDC00 or next > 0xDFFF:
+				return false
+			index += 4
+			continue
+		if unit >= 0xDC00 and unit <= 0xDFFF:
+			return false
+		index += 2
+	
+	return true
+
+
+# 按指定字节序读取一个 UTF-16 码元
+func _read_utf16_unit(p_bytes: PackedByteArray, p_index: int, p_big_endian: bool) -> int:
+	if p_big_endian:
+		return (p_bytes[p_index] << 8) | p_bytes[p_index + 1]
+	
+	return p_bytes[p_index] | (p_bytes[p_index + 1] << 8)
 
 
 # 常见编码 → 系统解码器可识别的名称候选序列
@@ -841,23 +1153,28 @@ func _extract_text(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: S
 
 
 func _extract_into(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: String, p_parts: Array[String]) -> void:
+	var line_pieces: Array[String] = []
+	
 	for child in p_node.children:
 		if child.is_text():
-			var text: String = child.text.strip_edges()
-			if not text.is_empty():
-				p_parts.append(text)
+			_append_inline_piece(line_pieces, _inline_text(child.text))
 			continue
 		if not child.is_element():
 			continue
 		
 		var tag: String = child.tag_name
+		if tag == "br":
+			_flush_inline(p_parts, line_pieces)
+			continue
 		if tag == "tr":
+			_flush_inline(p_parts, line_pieces)
 			_append_table_row(child, p_keep_links, p_base_url, p_parts)
 			continue
 		if tag == "a" and p_keep_links:
-			_append_link(child, p_keep_links, p_base_url, p_parts)
+			_append_inline_link(child, p_keep_links, p_base_url, line_pieces)
 			continue
 		if tag == "li":
+			_flush_inline(p_parts, line_pieces)
 			var item_text: String = _extract_child_text(child, p_keep_links, p_base_url)
 			if not item_text.is_empty():
 				p_parts.append("- " + item_text)
@@ -865,30 +1182,119 @@ func _extract_into(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: S
 		if tag == "img":
 			var alt: String = child.get_attribute("alt").strip_edges()
 			if not alt.is_empty():
-				p_parts.append("[Image: %s]" % alt)
+				_append_inline_piece(line_pieces, " [Image: %s] " % alt)
 			continue
 		if tag == "td" or tag == "th":
-			var cell_text: String = _extract_child_text(child, p_keep_links, p_base_url)
+			_flush_inline(p_parts, line_pieces)
+			var cell_text: String = _extract_child_text(child, p_keep_links, p_base_url).replace("\n", " ")
 			if not cell_text.is_empty():
 				p_parts.append(cell_text)
 			continue
 		
-		# 块级与行内元素统一递归展开（最终由 \n 连接，结果与整段拼接一致）
-		_extract_into(child, p_keep_links, p_base_url, p_parts)
+		if tag in BLOCK_TAGS:
+			_flush_inline(p_parts, line_pieces)
+			_extract_into(child, p_keep_links, p_base_url, p_parts)
+			continue
+		
+		# 行内元素：与相邻文本拼在同一行，仅块级边界换行
+		_collect_inline(child, p_keep_links, p_base_url, line_pieces)
+	
+	_flush_inline(p_parts, line_pieces)
 
 
-func _append_link(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: String, p_parts: Array[String]) -> void:
-	var inner: String = _extract_child_text(p_node, p_keep_links, p_base_url)
+# 行内文本归一化：换行统一成空格（其余空白交给 _shrink_whitespace 折叠）
+func _inline_text(p_text: String) -> String:
+	return p_text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
+# 递归收集行内子树的文本片段；行内元素内嵌的块级子元素仍保留换行边界
+func _collect_inline(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: String, p_pieces: Array[String]) -> void:
+	for child in p_node.children:
+		if child.is_text():
+			_append_inline_piece(p_pieces, _inline_text(child.text))
+			continue
+		if not child.is_element():
+			continue
+		
+		var tag: String = child.tag_name
+		if tag == "br":
+			_append_inline_piece(p_pieces, " ")
+			continue
+		if tag == "img":
+			var alt: String = child.get_attribute("alt").strip_edges()
+			if not alt.is_empty():
+				_append_inline_piece(p_pieces, " [Image: %s] " % alt)
+			continue
+		if tag == "a" and p_keep_links:
+			_append_inline_link(child, p_keep_links, p_base_url, p_pieces)
+			continue
+		
+		# 行内元素内嵌的块级元素（如整张卡片被 <a> 包住）：保留换行边界，
+		# 避免标题与正文、相邻卡片之间无空白时粘连
+		if tag in BLOCK_TAGS:
+			_append_line_break(p_pieces)
+			_collect_inline(child, p_keep_links, p_base_url, p_pieces)
+			_append_line_break(p_pieces)
+			continue
+		
+		_collect_inline(child, p_keep_links, p_base_url, p_pieces)
+
+
+# 追加一个行内链接片段："内文 (绝对URL)"
+func _append_inline_link(p_node: GAC_AIChatHtmlNode, p_keep_links: bool, p_base_url: String, p_pieces: Array[String]) -> void:
+	var inner_pieces: Array[String] = []
+	_collect_inline(p_node, p_keep_links, p_base_url, inner_pieces)
+	var inner: String = "".join(inner_pieces).strip_edges()
 	if inner.is_empty():
 		return
 	
 	var href: String = p_node.get_attribute("href").strip_edges()
 	if href.is_empty():
-		p_parts.append(inner)
+		_append_inline_piece(p_pieces, inner)
 		return
 	
-	var absolute: String = _resolve_url(p_base_url, href)
-	p_parts.append("%s (%s)" % [inner, absolute])
+	_append_inline_piece(p_pieces, "%s (%s)" % [inner, _resolve_url(p_base_url, href)])
+
+
+# 追加行内片段：相邻两侧都是 ASCII 字母/数字且源 HTML 没有空白分隔时补一个空格，
+# 避免 "Download Latest4.8What's new" 这类标签相邻导致的粘连
+func _append_inline_piece(p_pieces: Array[String], p_piece: String) -> void:
+	if p_piece.is_empty():
+		return
+	
+	if not p_pieces.is_empty():
+		var previous: String = p_pieces[p_pieces.size() - 1]
+		if not previous.is_empty() and _is_ascii_word_char(previous[previous.length() - 1]) and _is_ascii_word_char(p_piece[0]):
+			p_pieces.append(" ")
+	
+	p_pieces.append(p_piece)
+
+
+# 是否为 ASCII 字母或数字
+func _is_ascii_word_char(p_char: String) -> bool:
+	if p_char.is_empty():
+		return false
+	
+	var code: int = p_char.unicode_at(0)
+	return (code >= 0x30 and code <= 0x39) or (code >= 0x41 and code <= 0x5A) or (code >= 0x61 and code <= 0x7A)
+
+
+# 在片段末尾补一个换行作为块级边界（末尾已有换行则不重复补）
+func _append_line_break(p_pieces: Array[String]) -> void:
+	if p_pieces.is_empty():
+		return
+	
+	var last: String = p_pieces[p_pieces.size() - 1]
+	if not last.ends_with("\n"):
+		p_pieces.append("\n")
+
+
+# 将累计的行内片段压成一行并追加到 p_parts（空行不落盘）
+func _flush_inline(p_parts: Array[String], p_line_pieces: Array[String]) -> void:
+	var line: String = "".join(p_line_pieces).strip_edges()
+	p_line_pieces.clear()
+	if not line.is_empty():
+		p_parts.append(line)
 
 
 # 表格行 → markdown 风格行；含 <th> 时补一行分隔线

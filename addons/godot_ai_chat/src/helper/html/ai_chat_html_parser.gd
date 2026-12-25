@@ -293,11 +293,16 @@ func _consume_start_tag(stack: Array[GAC_AIChatHtmlNode]) -> void:
 	if _cursor < _length and _source[_cursor] == ">":
 		_cursor += 1
 	
-	# 丢弃标签：原始文本元素连内容一起跳过，其余交给解析后的修剪阶段
+	# 丢弃标签：整棵子树不建节点，直接跳过
+	# 原始文本元素（script/style）用闭合子串快速跳过；其余标签按同名嵌套深度配对闭合标签
 	if _drop_set.has(name):
+		if is_self_closing or name in GAC_AIChatHtmlNode.VOID_ELEMENTS:
+			return
 		if name in RAW_TEXT_ELEMENTS:
 			_skip_raw_text(name)
 			return
+		_skip_element(name)
+		return
 	
 	var node := GAC_AIChatHtmlNode.create_element(name)
 	node.attributes = attributes
@@ -367,6 +372,60 @@ func _skip_raw_text(p_name: String) -> void:
 	
 	if _cursor < _length:
 		_cursor += 1
+
+
+# 跳过被丢弃元素的整棵子树（非原始文本元素）
+# 按同名标签嵌套深度配对闭合标签，跳过期间不建任何节点、不解码实体
+func _skip_element(p_name: String) -> void:
+	var close_prefix: String = "</" + p_name
+	var open_prefix: String = "<" + p_name
+	var depth: int = 1
+	
+	while _cursor < _length:
+		var found: int = _source.find("<", _cursor)
+		if found == -1:
+			_cursor = _length
+			return
+		
+		if _match_ci_at(found, close_prefix) and _is_tag_name_terminator(found + close_prefix.length()):
+			depth -= 1
+			if depth == 0:
+				_cursor = found + close_prefix.length()
+				_skip_until(">")
+				if _cursor < _length:
+					_cursor += 1
+				return
+			_cursor = found + close_prefix.length()
+			continue
+		
+		if _match_ci_at(found, open_prefix) and _is_tag_name_terminator(found + open_prefix.length()):
+			# 复用属性读取跳过该开标签（引号内的 ">" 不会被误判），并识别自闭合写法
+			_cursor = found + open_prefix.length()
+			_read_attributes()
+			_skip_whitespace()
+			
+			var is_self_closing: bool = false
+			if _cursor < _length and _source[_cursor] == "/":
+				is_self_closing = true
+				_cursor += 1
+			_skip_whitespace()
+			
+			if _cursor < _length and _source[_cursor] == ">":
+				_cursor += 1
+			if not is_self_closing:
+				depth += 1
+			continue
+		
+		_cursor = found + 1
+
+
+# 判断 "<tag" 之后的字符是否为标签名结束符（空白、"/"、">"，或到达源码末尾）
+func _is_tag_name_terminator(p_index: int) -> bool:
+	if p_index >= _length:
+		return true
+	
+	var code: int = _source.unicode_at(p_index)
+	return code == 0x3E or code == 0x2F or _is_space_code(code)
 
 
 func _read_tag_name() -> String:

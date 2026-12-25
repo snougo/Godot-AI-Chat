@@ -15,7 +15,7 @@ const PLUGIN_ICON: Texture2D = preload("res://addons/godot_ai_chat/theme/icons/p
 # 导出忽略脚本
 const EXPORT_PLUGIN_SCRIPT := preload("res://addons/godot_ai_chat/godot_ai_chat_export_plugin.gd")
 
-# AI Debug Probe 通道脚本路径（可选依赖：res://debug_probe/ 模块，未安装时跳过注册）
+# Debug Probe 通道脚本路径（可选依赖：res://debug_probe/ 模块，未安装时跳过注册）
 const PROBE_CHANNEL_SCRIPT_PATH: String = "res://debug_probe/probe_channel.gd"
 
 
@@ -134,7 +134,8 @@ func _initialize_plugin_file_environment() -> void:
 	if not DirAccess.dir_exists_absolute(GAC_PluginPaths.SESSION_DIR):
 		DirAccess.make_dir_recursive_absolute(GAC_PluginPaths.SESSION_DIR)
 		# 临时workaround代码，等到 https://github.com/godotengine/godot/issues/123650 这个issue修复后可移除
-		await get_tree().create_timer(5.0).timeout
+		# 4.8正式版已发布，该issue已修复
+		#await get_tree().create_timer(5.0).timeout
 		
 		var editor_file_system: EditorFileSystem = get_editor_interface().get_resource_filesystem()
 		editor_file_system.scan()

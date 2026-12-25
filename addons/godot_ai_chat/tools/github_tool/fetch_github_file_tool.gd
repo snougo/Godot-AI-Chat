@@ -1,11 +1,11 @@
 extends GAC_BaseGithubTool
 
-## GitHub 仓库文件内容抓取工具
-##
-## 从任意公开 GitHub 仓库抓取指定路径的单个文件原始内容，完整保留排版。
-## 支持按行区间抓取（start_line / line_count）：便于从超大文件（例如 Blender 的
-## bmesh_bevel.cc，约 275 KB）里定点取出若干函数，而不是整份灌进上下文。
-## 路径参数经过健壮性规范化，支持 'core/object.cpp'、'./core/object.cpp' 等写法。
+# GitHub 仓库文件内容抓取工具
+#
+# 从任意公开 GitHub 仓库抓取指定路径的单个文件原始内容，完整保留排版。
+# 支持按行区间抓取（start_line / line_count）：便于从超大文件（例如 Blender 的
+# bmesh_bevel.cc，约 275 KB）里定点取出若干函数，而不是整份灌进上下文。
+# 路径参数经过健壮性规范化，支持 'core/object.cpp'、'./core/object.cpp' 等写法。
 
 
 # --- Constants ---
@@ -13,7 +13,7 @@ extends GAC_BaseGithubTool
 const DEFAULT_REPO: String = "godotengine/godot"
 const DEFAULT_VERSION: String = "4.7"
 
-## 单次返回的字符上限：超过即截断（防止一次抓取撑爆上下文）。
+# 单次返回的字符上限：超过即截断（防止一次抓取撑爆上下文）。
 const MAX_RESPONSE_CHARS: int = 120000
 
 

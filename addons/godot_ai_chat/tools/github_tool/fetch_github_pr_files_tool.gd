@@ -1,8 +1,8 @@
 extends GAC_BaseGithubTool
 
-## GitHub Pull Request 变更文件工具
-##
-## 通过 GitHub API 获取单个 Pull Request 的变更文件列表及 diff 补丁，含新增/删除行数统计。
+# GitHub Pull Request 变更文件工具
+#
+# 通过 GitHub API 获取单个 Pull Request 的变更文件列表及 diff 补丁，含新增/删除行数统计。
 
 
 # --- Constants ---

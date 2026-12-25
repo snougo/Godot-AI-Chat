@@ -18,6 +18,7 @@ extends RefCounted
 # --- Constants ---
 
 const Value := preload("res://debug_probe/core/value.gd")
+const Space := preload("res://debug_probe/core/space.gd")
 
 const MAX_ITEMS: int = 8
 # A static body is measured with its shapes grown by this much: two surfaces resting exactly on
@@ -69,10 +70,10 @@ static func _overlap(p_context, p_node: Node, p_kind: String) -> Dictionary:
 	# the list. Remember that, because no count can express it.
 	var capped: bool = false
 	if p_node is CollisionObject3D:
-		var space: PhysicsDirectSpaceState3D = _space_3d(p_context)
+		var space: PhysicsDirectSpaceState3D = Space.space_3d(p_context)
 		if space == null:
 			return _envelope(p_node, p_kind, "no 3D world in this viewport")
-		var self_rid: RID = (p_node as CollisionObject3D).get_rid()
+		var exclude: Array[RID] = Space.exclude(p_context, p_node, {})
 		for shape_node: Node in p_node.find_children("*", "CollisionShape3D", true, false):
 			var collision: CollisionShape3D = shape_node
 			if collision.shape == null:
@@ -83,18 +84,18 @@ static func _overlap(p_context, p_node: Node, p_kind: String) -> Dictionary:
 			params.collision_mask = MAX_MASK
 			params.collide_with_bodies = true
 			params.collide_with_areas = false
-			params.exclude = [self_rid]
+			params.exclude = exclude
 			var found3: Array[Dictionary] = space.intersect_shape(params, MAX_ITEMS)
 			capped = capped or found3.size() >= MAX_ITEMS
 			for hit: Dictionary in found3:
-				items.append({"collider": _path_of(hit.get("collider", null))})
+				items.append({"collider": Space.path_of(hit.get("collider", null))})
 		var unique3: Array[Dictionary] = _unique(items)
 		return _envelope(p_node, p_kind, "", unique3.size(), unique3, capped)
 
-	var space2: PhysicsDirectSpaceState2D = _space_2d(p_context)
+	var space2: PhysicsDirectSpaceState2D = Space.space_2d(p_context)
 	if space2 == null:
 		return _envelope(p_node, p_kind, "no 2D world in this viewport")
-	var self_rid2: RID = (p_node as CollisionObject2D).get_rid()
+	var exclude2: Array[RID] = Space.exclude(p_context, p_node, {})
 	for shape_node2: Node in p_node.find_children("*", "CollisionShape2D", true, false):
 		var collision2: CollisionShape2D = shape_node2
 		if collision2.shape == null:
@@ -105,11 +106,11 @@ static func _overlap(p_context, p_node: Node, p_kind: String) -> Dictionary:
 		params2.collision_mask = MAX_MASK
 		params2.collide_with_bodies = true
 		params2.collide_with_areas = false
-		params2.exclude = [self_rid2]
+		params2.exclude = exclude2
 		var found2: Array[Dictionary] = space2.intersect_shape(params2, MAX_ITEMS)
 		capped = capped or found2.size() >= MAX_ITEMS
 		for hit2: Dictionary in found2:
-			items.append({"collider": _path_of(hit2.get("collider", null))})
+			items.append({"collider": Space.path_of(hit2.get("collider", null))})
 	var unique2: Array[Dictionary] = _unique(items)
 	return _envelope(p_node, p_kind, "", unique2.size(), unique2, capped)
 
@@ -128,7 +129,7 @@ static func _envelope(p_node: Node, p_kind: String, p_error: String = "",
 			break
 		kept.append(item)
 	var out: Dictionary = {
-		"path": _path_of(p_node),
+		"path": Space.path_of(p_node),
 		"kind": p_kind,
 		"count": count,
 		"blocked": count > 0,
@@ -142,7 +143,7 @@ static func _envelope(p_node: Node, p_kind: String, p_error: String = "",
 
 static func _slide3(p_hit: KinematicCollision3D) -> Dictionary:
 	return {
-		"collider": _path_of(p_hit.get_collider()),
+		"collider": Space.path_of(p_hit.get_collider()),
 		"normal": Value.simplify(p_hit.get_normal()),
 		"position": Value.simplify(p_hit.get_position()),
 		"travel": Value.simplify(p_hit.get_travel()),
@@ -152,7 +153,7 @@ static func _slide3(p_hit: KinematicCollision3D) -> Dictionary:
 
 static func _slide2(p_hit: KinematicCollision2D) -> Dictionary:
 	return {
-		"collider": _path_of(p_hit.get_collider()),
+		"collider": Space.path_of(p_hit.get_collider()),
 		"normal": Value.simplify(p_hit.get_normal()),
 		"position": Value.simplify(p_hit.get_position()),
 		"travel": Value.simplify(p_hit.get_travel()),
@@ -196,21 +197,3 @@ static func _grown2(p_shape: Shape2D) -> Shape2D:
 	elif copy is CapsuleShape2D:
 		(copy as CapsuleShape2D).radius += TOUCH_MARGIN_2D
 	return copy
-
-
-static func _space_3d(p_context) -> PhysicsDirectSpaceState3D:
-	var world: World3D = p_context.viewport().find_world_3d()
-	return world.direct_space_state if world != null else null
-
-
-static func _space_2d(p_context) -> PhysicsDirectSpaceState2D:
-	var world: World2D = p_context.viewport().find_world_2d()
-	return world.direct_space_state if world != null else null
-
-
-static func _path_of(p_object: Object) -> String:
-	if p_object == null:
-		return "<null>"
-	if p_object is Node:
-		return str((p_object as Node).get_path())
-	return "%s#%d" % [p_object.get_class(), p_object.get_instance_id()]

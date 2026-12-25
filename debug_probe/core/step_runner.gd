@@ -13,7 +13,8 @@ extends RefCounted
 
 # --- Signals ---
 
-signal finished(p_payload: Dictionary, p_ok: bool, p_body: Variant)
+# p_code classifies a failure without reading the message ("wedged" = the watchdog gave up).
+signal finished(p_payload: Dictionary, p_ok: bool, p_body: Variant, p_code: String)
 
 # --- Constants ---
 
@@ -22,6 +23,7 @@ const Check := preload("res://debug_probe/core/check.gd")
 const Diff := preload("res://debug_probe/core/diff.gd")
 const ReplayStore := preload("res://debug_probe/core/replay_store.gd")
 const SpaceQuery := preload("res://debug_probe/core/space_query.gd")
+const Schema := preload("res://debug_probe/core/schema.gd")
 
 const WATCHDOG_SECONDS: float = 2.0
 const DEFAULT_WATCH: Array[String] = ["pose", "errors"]
@@ -83,6 +85,11 @@ func start(p_payload: Dictionary) -> bool:
 		"frames_done": 0,
 		"samples": samples,
 		"next_plan": 0,
+		"until": _until_entries(p_payload),
+		"until_hit": {},
+		"until_last": [],
+		"delta": bool(p_payload.get("delta", false)),
+		"last_sample": null,
 	}
 	# The first frame's input goes in before the frame is let through.
 	_context.apply_plan(_job.plan, 0)
@@ -125,7 +132,7 @@ func on_idle() -> void:
 	if _context.now() - _last_progress_at > WATCHDOG_SECONDS:
 		var payload: Dictionary = _job.payload
 		_job = {}
-		finished.emit(payload, false, "the step stopped advancing: see the editor's Errors tab")
+		finished.emit(payload, false, "the step stopped advancing: see the editor's Errors tab", "wedged")
 
 # --- Private Functions ---
 
@@ -138,14 +145,15 @@ func _advance(p_delta: float) -> void:
 		_job.dt_max = maxf(float(_job.get("dt_max", 0.0)), p_delta)
 	_run_queries(_job.frames_done)
 	if _job.sample_at.has(_job.frames_done):
-		_job.samples.append(_context.collect(_job.watch))
+		_add_sample(_context.collect(_job.watch))
 	_run_checks(_job.frames_done)
+	_run_until(_job.frames_done)
 	_job.frames_done += 1
 	if is_idle:
 		_context.idle_frames += 1
 	else:
 		_context.physics_frames += 1
-	if _job.frames_done >= _job.frames:
+	if _job.frames_done >= _job.frames or not _job.until_hit.is_empty():
 		_finish_step()
 		return
 	# Pipeline: inject the next frame's input now, so the game's nodes read it next frame.
@@ -159,11 +167,15 @@ func _finish_step() -> void:
 	var payload: Dictionary = _job.payload
 	var is_idle: bool = unit() == "idle"
 	var counter: int = _context.idle_frames if is_idle else _context.physics_frames
+	# frames_done, not frames: an "until" that stopped the step early must not be reported as if
+	# the whole request had run.
+	var done: int = int(_job.frames_done)
+	var hit: Dictionary = _job.until_hit
 	var body: Dictionary = {
 		"unit": unit(),
-		"frame_start": counter - _job.frames,
+		"frame_start": counter - done,
 		"frame_end": counter,
-		"dt": (float(_job.get("dt_sum", 0.0)) / float(_job.frames)) if is_idle \
+		"dt": (float(_job.get("dt_sum", 0.0)) / float(done)) if is_idle \
 				else 1.0 / float(Engine.physics_ticks_per_second),
 		"results": _context.results,
 		"samples": _job.samples,
@@ -171,9 +183,17 @@ func _finish_step() -> void:
 	if is_idle:
 		# Render deltas vary with real time: report the spread so nobody reads them as fixed.
 		body.dt_max = _job.get("dt_max", 0.0)
+	# Both clocks: the one this step counted, and the other that kept running in real time.
+	body.clocks = {"physics": _context.physics_frames, "idle": _context.idle_frames}
+	if bool(_job.get("delta", false)):
+		body.delta = true
+	if not (_job.get("until", []) as Array).is_empty():
+		body.until = _until_report(hit)
+	if not hit.is_empty():
+		_note_unrun_actions(_job.plan, done)
 	_handle_replay(body, _job)
 	_job = {}
-	finished.emit(payload, true, body)
+	finished.emit(payload, true, body, "")
 
 # Records this step as a baseline, or compares it against the stored one. Runs after the body is
 # assembled, so a baseline holds exactly what the caller would have seen.
@@ -259,6 +279,81 @@ func _run_checks(p_offset: int) -> void:
 		return
 	for row: Dictionary in Check.run(scheduled, _context, p_offset):
 		_context.results.append(row)
+
+
+# "until": check entries evaluated at the end of every frame of this step. The first frame one of
+# them passes ends the step there — the runner already asks questions every frame, so the only
+# cost is the evaluation itself. The rows are not appended to "results" (that would be a row per
+# frame per condition): the deciding frame is reported as body.until.
+func _run_until(p_offset: int) -> void:
+	var entries: Array = _job.get("until", [])
+	if entries.is_empty():
+		return
+	var rows: Array[Dictionary] = Check.run(entries, _context, p_offset)
+	_job["until_last"] = rows
+	for i: int in rows.size():
+		if bool(rows[i].get("pass", false)):
+			_job["until_hit"] = {"index": i, "row": rows[i], "at": p_offset}
+			return
+
+
+# One sample of this step. With "delta" the samples after the first become the difference against
+# the previous one (the same structural diff "replay" uses), which is what keeps a trajectory
+# cheap to read: fields that did not change are simply absent.
+func _add_sample(p_sample: Dictionary) -> void:
+	var previous: Variant = _job.get("last_sample", null)
+	if bool(_job.get("delta", false)) and previous != null:
+		_job.samples.append({"frame": p_sample.frame, "delta": Diff.compare(previous, p_sample)})
+	else:
+		_job.samples.append(p_sample)
+	_job["last_sample"] = p_sample
+
+
+# Shapes the "until" payload into entries, or reports why it cannot be used: a malformed condition
+# that silently never fired would read exactly like "the condition never became true".
+func _until_entries(p_payload: Dictionary) -> Array:
+	var raw: Variant = p_payload.get("until", null)
+	if raw == null:
+		return []
+	var entries: Array = []
+	if typeof(raw) == TYPE_DICTIONARY:
+		entries = [raw]
+	elif typeof(raw) == TYPE_ARRAY:
+		entries.assign(raw)
+	else:
+		_context.results.append({"kind": "plan", "until": true, "dropped": true,
+			"error": "\"until\" must be a check object or an array of them"})
+		return []
+	for i: int in entries.size():
+		var problem: String = Schema.check(entries[i], Check.SCHEMA_ENTRY)
+		if not problem.is_empty():
+			_context.results.append({"kind": "plan", "until": true, "dropped": true,
+				"error": "until[%d]: %s (expected %s)" % [i, problem, Schema.describe(Check.SCHEMA_ENTRY)]})
+			return []
+	return entries
+
+
+# What the "until" conditions said. "met": false keeps the last frame's rows, so a step that ran
+# its full length can still say why it never stopped.
+func _until_report(p_hit: Dictionary) -> Dictionary:
+	if p_hit.is_empty():
+		return {"met": false, "at": -1, "last": _job.get("until_last", [])}
+	return {"met": true, "at": int(p_hit.at), "index": int(p_hit.index), "result": p_hit.row}
+
+
+# Plan entries past the frame an early stop reached never run: the same rule as a dropped entry,
+# only with the early stop as the reason.
+func _note_unrun_actions(p_plan: Array, p_done: int) -> void:
+	for entry: Variant in p_plan:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var at: int = int((entry as Dictionary).get("at", -1))
+		if at < 0 or at < p_done:
+			continue
+		_context.results.append({
+			"kind": "plan", "at": at, "dropped": true,
+			"error": "the step stopped after %d frames (\"until\" met), so offset %d never ran" % [p_done, at],
+		})
 
 
 # Plan entries whose "at" is past the last frame of this step never run: they are dropped when

@@ -1,7 +1,7 @@
 # OpenCode Go Provider 接入说明
 
 > 适用脚本：`opencode_go_provider.gd`
-> 最后更新：2026-12-03
+> 最后更新：2026-12-17
 
 本文件记录 OpenCode Go 接入的实现约定、维护方法，以及一个已调研但尚未接入的端点（Gemini Interactions API）的备忘。
 
@@ -21,6 +21,8 @@ https://opencode.ai/inference/go
 ├── /google/v1beta/models/{id}:generateContent
 └── /systemone/v1/systemone        Decision 模型（非对话）
 ```
+
+> 补充（2026-12-17 复核官方 Inference API 文档）：Go 另提供 Responses WebSocket 长连接（`wss://opencode.ai/inference/go/openai/v1/responses`）与 OpenAI Decisions 格式（官方文档为 `/inference/openai/v1/decisions`，同为 decision 模型，Go 侧路径未实测）；前者为可选传输、后者非对话，本插件均未使用。官方 `/inference` 根下的音频端点（transcriptions / speech）在 Go 目录中无对应模型，故未列入。
 
 本 Provider 对外是一个单一 Provider，内部持有四个协议 Handler，按模型自动路由。
 
@@ -132,6 +134,7 @@ Session ID 由 `GAC_BaseLLMProvider` 的静态字段承载，由 `SessionManager
 - opencode 文档：endpoint 表**只有** `models/{id}:generateContent`，未列 `interactions`。
 - models.dev 注释：`Go exposes /inference/go/google/v1beta/interactions … verified on Zen 2026-11-20; **not re-verified on Go (probe key expired)**`。
 - 上游状态：aimock 标注该 API 仍是 **beta**，事件类型与请求结构可能变化；2026-05-20 已有过一次破坏性变更（`outputs[]` → `steps[]`）。
+- 2026-12-17 复核：`models.dev` 的 `providers/opencode-go/models/gemini-4-argon.toml` 中 `recommended_api` 仍为 `interactions`，`[api.generate-content]` 与 `[api.interactions]` 两条 api 均在列（同一 `base_url`）；Go 上仍未复验（probe key expired）。官方 Model API 文档的协议键列举未包含 `interactions`（也未列 `systemone`），该协议键目前只见于 models.dev 元数据。
 
 结论：新端点存在但未文档化、Go 上未复验、上游未稳定。**旧端点实测可用，故暂不切换。**
 
@@ -204,6 +207,8 @@ curl -sS -X POST "https://opencode.ai/inference/go/google/v1beta/interactions" \
 4. 若用到新的视觉模型，补进 `model_capability_table.tres`（`supports_image = true`）；
 5. 若某模型已下线，从能力表中移除对应条目。
 
+离线核对可查 `anomalyco/models.dev` 仓库的 `providers/opencode-go/models/` 目录（2026-12-17 时为 58 个模型文件，含 free / deprecated / decision / embedding 条目；实时列表会过滤非 chat 与免费模型）。
+
 **不需要**维护「模型 → 协议」的完整名单——那是 `/v1/models` 的职责。
 
 ---
@@ -216,3 +221,5 @@ curl -sS -X POST "https://opencode.ai/inference/go/google/v1beta/interactions" \
 | 2026-12-03 | 移除静态模型列表与 `FALLBACK_NON_CHAT_ROUTE`：无元数据时显式回退 chat 并警告，不再做任何协议猜测 |
 | 2026-12-03 | `GAC_ModelCapabilityTable` 由「纯文本黑名单 + 默认放行」改为「视觉白名单 + 未登记即纯文本」，并引入三态警告 |
 | 2026-12-03 | 移除死枚举 `StreamParserType.LOCAL_SSE`（历史遗留的本地推理分支） |
+| 2026-12-17 | 复核 OpenCode Go API：文本推理端点、Base URL、请求头约定均无破坏性变化；抽查 kimi-k3.1-pro / qwen3.8-flash / minimax-m4 / glm-5.4 / hy4 / muse-ember-1.1 / subq-savant-1.4-free / beam-contributor / deepseek-v4.1-flash-fast / space-bunny，协议键均在 `PROTOCOL_FAMILY` 已覆盖范围内，无新增协议键 |
+| 2026-12-17 | 复核 Gemini Interactions 状态：`gemini-4-argon` 元数据仍推荐 `interactions` 且保留 `generate-content`，Go 上未复验，§7 结论不变；官方新增的 Responses WebSocket、OpenAI Decisions 等端点已补记于 §1 |

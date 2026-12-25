@@ -22,13 +22,13 @@ extends Node
 
 # --- @export Vars ---
 
-## res:// path of the scene to run.
+# res:// path of the scene to run.
 @export_file("*.tscn") var game_scene_path: String = ""
 
-## Passed to the probe: an absolute node path, or one relative to the probe.
+# Passed to the probe: an absolute node path, or one relative to the probe.
 @export var player_path: NodePath = ^""
 
-## Passed to the probe: seconds of inactivity before it hands pause control back.
+# Passed to the probe: seconds of inactivity before it hands pause control back.
 @export var auto_release_seconds: float = 3.0
 
 
@@ -36,24 +36,24 @@ extends Node
 
 func _ready() -> void:
 	if game_scene_path.is_empty():
-		push_error("[AiDebugProbe] host: game_scene_path is empty")
+		push_error("[DebugProbe] host: game_scene_path is empty")
 		return
 
 	var packed: PackedScene = load(game_scene_path)
 	if packed == null:
-		push_error("[AiDebugProbe] host: cannot load %s" % game_scene_path)
+		push_error("[DebugProbe] host: cannot load %s" % game_scene_path)
 		return
 
 	var probe_script: Script = load("res://debug_probe/probe_node.gd")
 	if probe_script == null:
-		push_error("[AiDebugProbe] host: cannot load the probe script")
+		push_error("[DebugProbe] host: cannot load the probe script")
 		return
 
 	var tree: SceneTree = get_tree()
 	var probe: Node = probe_script.new()
 	probe.set("player_path", player_path)
 	probe.set("auto_release_seconds", auto_release_seconds)
-	probe.name = "AiDebugProbe"
+	probe.name = "DebugProbe"
 
 	var game: Node = packed.instantiate()
 	# Deferred: see the note at the top of this file.

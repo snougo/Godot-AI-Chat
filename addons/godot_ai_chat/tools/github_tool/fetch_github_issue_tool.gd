@@ -1,10 +1,10 @@
 extends GAC_BaseGithubTool
 
-## GitHub Issue 详情工具
-##
-## 按编号获取单个 issue（对 PR 同样有效）的标题、状态、标签、里程碑、时间与正文，
-## 并可选择连带抓取讨论评论。
-## 与 fetch_github_pr_* 系列互补：那些工具走 /pulls 端点，本工具走 /issues 端点。
+# GitHub Issue 详情工具
+#
+# 按编号获取单个 issue（对 PR 同样有效）的标题、状态、标签、里程碑、时间与正文，
+# 并可选择连带抓取讨论评论。
+# 与 fetch_github_pr_* 系列互补：那些工具走 /pulls 端点，本工具走 /issues 端点。
 
 # --- Constants ---
 

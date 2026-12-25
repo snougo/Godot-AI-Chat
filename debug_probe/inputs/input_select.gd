@@ -12,7 +12,7 @@ extends RefCounted
 # Then `type` with {"focus": false, "replace": false} types over the selection: a replacement is a
 # different code path in every editor widget than an insert, and only a selection reaches it.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -22,6 +22,19 @@ const UiKeys := preload("res://debug_probe/core/ui_keys.gd")
 
 func keys() -> Array[String]:
 	return ["select"]
+
+
+func schema() -> Dictionary:
+	# LineEdit columns or TextEdit [line, column] pairs.
+	var bound: Dictionary = {"one_of": ["number", {"array": "number"}]}
+	return {"select": {
+		"summary": "Set the text selection of a LineEdit / TextEdit through the widget's own API.",
+		"payload": {
+			"object": {"key": "string"},
+			"optional": {"all": "bool", "clear": "bool", "from": bound, "to": bound},
+		},
+		"example": {"at": 4, "select": {"key": "Settings.Notes", "all": true}},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

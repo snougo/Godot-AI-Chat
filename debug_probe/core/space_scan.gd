@@ -33,6 +33,7 @@ extends RefCounted
 # --- Constants ---
 
 const Value := preload("res://debug_probe/core/value.gd")
+const Space := preload("res://debug_probe/core/space.gd")
 
 const DEFAULT_SPREAD: float = 180.0
 const DEFAULT_STEP: float = 10.0
@@ -76,27 +77,27 @@ static func run(p_context, p_request: Dictionary, p_label: String, p_origin: Dic
 		# A thin-ray scan cannot answer "am I inside something": no body, no overlap to report.
 		"stuck_checked": radius > 0.0,
 	}
-	var exclude: Array[RID] = _exclude(p_context, p_origin, p_request)
+	var exclude: Array[RID] = Space.exclude(p_context, p_origin.get("node", null), p_request)
 	var rows: Array[Dictionary] = []
 	if int(p_origin.get("dim", 3)) == 3:
-		var space: PhysicsDirectSpaceState3D = _space_3d(p_context)
+		var space: PhysicsDirectSpaceState3D = Space.space_3d(p_context)
 		if space == null:
 			out.error = "no 3D world in this viewport"
 			return out
 		var point: Vector3 = p_origin.point
-		var base: Vector3 = _direction_3d(p_origin, p_request).normalized()
+		var base: Vector3 = Space.direction_3d(p_origin.get("node", null), p_request).normalized()
 		var up: Vector3 = _axis(p_request.get("up", [0.0, 1.0, 0.0]))
 		out.height = snappedf(float(plan.height), 0.001)
 		rows = _scan_3d(space, point, base, up, exclude, p_request, plan)
 		out.stuck_with = _stuck_3d(space, point, up, exclude, p_request, plan)
 		_summarize(out, rows, plan, {"dim": 3, "point": point, "base": base, "up": up})
 	else:
-		var space2: PhysicsDirectSpaceState2D = _space_2d(p_context)
+		var space2: PhysicsDirectSpaceState2D = Space.space_2d(p_context)
 		if space2 == null:
 			out.error = "no 2D world in this viewport"
 			return out
 		var point2: Vector2 = p_origin.point
-		var base2: Vector2 = _direction_2d(p_origin, p_request).normalized()
+		var base2: Vector2 = Space.direction_2d(p_origin.get("node", null), p_request).normalized()
 		rows = _scan_2d(space2, point2, base2, exclude, p_request, plan)
 		out.stuck_with = _stuck_2d(space2, point2, exclude, p_request, plan)
 		_summarize(out, rows, plan, {"dim": 2, "point": point2, "base": base2, "up": Vector3.UP})
@@ -204,7 +205,7 @@ static func _cast_3d(p_space: PhysicsDirectSpaceState3D, p_from: Vector3, p_head
 	if hit.is_empty():
 		return row
 	row.distance = snappedf(p_from.distance_to(hit.position), 0.001)
-	row.collider = _path_of(hit.get("collider", null))
+	row.collider = Space.path_of(hit.get("collider", null))
 	if p_detail:
 		row.point = Value.simplify(hit.position)
 		row.normal = Value.simplify(hit.normal)
@@ -223,7 +224,7 @@ static func _cast_2d(p_space: PhysicsDirectSpaceState2D, p_from: Vector2, p_head
 	if hit.is_empty():
 		return row
 	row.distance = snappedf(p_from.distance_to(hit.position), 0.001)
-	row.collider = _path_of(hit.get("collider", null))
+	row.collider = Space.path_of(hit.get("collider", null))
 	if p_detail:
 		row.point = Value.simplify(hit.position)
 		row.normal = Value.simplify(hit.normal)
@@ -250,7 +251,7 @@ static func _sweep_3d(p_space: PhysicsDirectSpaceState3D,
 	p_params.transform = Transform3D(Basis(), p_center + p_heading * (safe * length + PROBE_MARGIN))
 	var hits: Array[Dictionary] = p_space.intersect_shape(p_params, 1)
 	for hit: Dictionary in hits:
-		row.collider = _path_of(hit.get("collider", null))
+		row.collider = Space.path_of(hit.get("collider", null))
 		break
 	if p_detail:
 		var rest: Dictionary = p_space.get_rest_info(p_params)
@@ -277,7 +278,7 @@ static func _sweep_2d(p_space: PhysicsDirectSpaceState2D,
 	p_params.transform = Transform2D(0.0, p_center + p_heading * (safe * length + PROBE_MARGIN_2D))
 	var hits: Array[Dictionary] = p_space.intersect_shape(p_params, 1)
 	for hit: Dictionary in hits:
-		row.collider = _path_of(hit.get("collider", null))
+		row.collider = Space.path_of(hit.get("collider", null))
 		break
 	if p_detail:
 		var rest: Dictionary = p_space.get_rest_info(p_params)
@@ -453,7 +454,7 @@ static func _stuck_3d(p_space: PhysicsDirectSpaceState3D, p_point: Vector3, p_up
 	params.collide_with_areas = bool(p_request.get("areas", false))
 	params.exclude = p_exclude
 	for hit: Dictionary in p_space.intersect_shape(params, MAX_STUCK):
-		var path: String = _path_of(hit.get("collider", null))
+		var path: String = Space.path_of(hit.get("collider", null))
 		if not out.has(path):
 			out.append(path)
 	return out
@@ -475,87 +476,16 @@ static func _stuck_2d(p_space: PhysicsDirectSpaceState2D, p_point: Vector2,
 	params.collide_with_areas = bool(p_request.get("areas", false))
 	params.exclude = p_exclude
 	for hit: Dictionary in p_space.intersect_shape(params, MAX_STUCK):
-		var path: String = _path_of(hit.get("collider", null))
+		var path: String = Space.path_of(hit.get("collider", null))
 		if not out.has(path):
 			out.append(path)
 	return out
 
 
-static func _space_3d(p_context) -> PhysicsDirectSpaceState3D:
-	var world: World3D = p_context.viewport().find_world_3d()
-	return world.direct_space_state if world != null else null
-
-
-static func _space_2d(p_context) -> PhysicsDirectSpaceState2D:
-	var world: World2D = p_context.viewport().find_world_2d()
-	return world.direct_space_state if world != null else null
-
-
-# The body the scan starts from must not block it: exclude the origin node by default, and accept
-# extra "exclude" node paths.
-static func _exclude(p_context, p_origin: Dictionary, p_request: Dictionary) -> Array[RID]:
-	var out: Array[RID] = []
-	var node: Variant = p_origin.get("node", null)
-	if node is CollisionObject3D:
-		out.append((node as CollisionObject3D).get_rid())
-	elif node is CollisionObject2D:
-		out.append((node as CollisionObject2D).get_rid())
-	for raw: Variant in p_request.get("exclude", []):
-		var excluded: Node = p_context.tree().root.get_node_or_null(str(raw))
-		if excluded is CollisionObject3D:
-			out.append((excluded as CollisionObject3D).get_rid())
-		elif excluded is CollisionObject2D:
-			out.append((excluded as CollisionObject2D).get_rid())
-	return out
-
-
-# A missing heading means "where the origin node is looking": -Z in 3D, +X in 2D.
-static func _direction_3d(p_origin: Dictionary, p_request: Dictionary) -> Vector3:
-	if p_request.has("direction"):
-		var named: Vector3 = _vec3(p_request.direction)
-		if not named.is_zero_approx():
-			return named
-	var node: Variant = p_origin.get("node", null)
-	if node is Node3D:
-		return -(node as Node3D).global_transform.basis.z
-	return Vector3(0.0, 0.0, -1.0)
-
-
-static func _direction_2d(p_origin: Dictionary, p_request: Dictionary) -> Vector2:
-	if p_request.has("direction"):
-		var named: Vector2 = _vec2(p_request.direction)
-		if not named.is_zero_approx():
-			return named
-	var node: Variant = p_origin.get("node", null)
-	if node is Node2D:
-		return (node as Node2D).global_transform.x
-	return Vector2(1.0, 0.0)
-
 
 # The scan plane's normal (3D only): up defaults to world up, which is what a character on a road
 # wants — no need to name it for the common case.
 static func _axis(p_value: Variant) -> Vector3:
-	var up: Vector3 = _vec3(p_value)
+	var up: Vector3 = Space.vec3(p_value)
 	return Vector3.UP if up.is_zero_approx() else up.normalized()
 
-
-static func _vec3(p_value: Variant) -> Vector3:
-	if typeof(p_value) == TYPE_ARRAY and (p_value as Array).size() >= 3:
-		var arr: Array = p_value
-		return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
-	return Vector3.ZERO
-
-
-static func _vec2(p_value: Variant) -> Vector2:
-	if typeof(p_value) == TYPE_ARRAY and (p_value as Array).size() >= 2:
-		var arr: Array = p_value
-		return Vector2(float(arr[0]), float(arr[1]))
-	return Vector2.ZERO
-
-
-static func _path_of(p_object: Object) -> String:
-	if p_object == null:
-		return "<null>"
-	if p_object is Node:
-		return str((p_object as Node).get_path())
-	return "%s#%d" % [p_object.get_class(), p_object.get_instance_id()]

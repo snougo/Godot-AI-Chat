@@ -11,12 +11,24 @@ extends RefCounted
 # script variables are all properties, and a probe that can only see @export values is useless on
 # a project that was written before the probe existed.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Public Functions ---
 
 func keys() -> Array[String]:
 	return ["probe"]
+
+
+func schema() -> Dictionary:
+	var entry: Dictionary = {
+		"object": {},
+		"optional": {"path": "string", "props": {"array": "string"}, "clear": "bool"},
+	}
+	return {"probe": {
+		"summary": "Subscribe node properties for the \"props\" observer; accumulates across steps.",
+		"payload": {"one_of": [entry, {"array": entry}]},
+		"example": {"at": 0, "probe": [{"path": "/root/Game/Player", "props": ["hp", "velocity.x"]}]},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

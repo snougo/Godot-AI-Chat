@@ -13,7 +13,7 @@ extends RefCounted
 # The reply says which control the viewport actually considers hovered, so "the tooltip did not
 # appear" can be traced to "the mouse was not over the control" instead of guessed.
 #
-# Capability contract (duck typed, no base class): keys() / apply(). A hover holds nothing, so it
+# Capability contract (duck typed, no base class): keys() / apply() / schema(). A hover holds nothing, so it
 # implements neither keep() nor cleanup(); the context calls both only when they exist.
 
 # --- Constants ---
@@ -25,6 +25,18 @@ const UiInput := preload("res://debug_probe/core/ui_input.gd")
 
 func keys() -> Array[String]:
 	return ["hover"]
+
+
+func schema() -> Dictionary:
+	var target: Dictionary = {
+		"object": {},
+		"optional": {"key": "string", "point": {"array": "number"}},
+	}
+	return {"hover": {
+		"summary": "Move the mouse over a control key or a viewport point without pressing.",
+		"payload": {"one_of": ["string", {"array": "number"}, {"array": "string"}, target]},
+		"example": {"at": 3, "hover": ["UIMenu.PlayButton"]},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

@@ -9,14 +9,14 @@ extends GAC_EditorTool
 # --- Constants ---
 
 # .md 文档豁免说明（对应 create_document_file 的实现：完全不经过路径关卡）
-const DOCUMENT_TOOL_EXEMPTION: String = "`create_document_file` and `edit_markdown` (`.md` only) skips the read-only zones entirely — it only validates the `res://` prefix, path traversal and that the target folder exists."
+const DOCUMENT_TOOL_EXEMPTION: String = "`create_document_file`, `edit_markdown` and `create_new_skill` tools skips the read-only zones entirely."
 
 
 # --- Built-in Functions ---
 
 func _init() -> void:
 	tool_name = "check_readonly_zone"
-	tool_description = "Checks whether a path is inside a read-only zone where writes are denied. Pass the current workspace path to learn whether you may write into the workspace. When the path is blocked, the result also lists the write exceptions that can still bypass the block."
+	tool_description = "Checks whether a path is inside a read-only zone where writes are denied."
 
 
 # --- Public Functions ---

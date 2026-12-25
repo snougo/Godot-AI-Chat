@@ -1,13 +1,12 @@
-@tool
 extends GAC_BaseGithubTool
 
-## GitHub Issue / PR 搜索工具
-##
-## 通过 GitHub 搜索 API 在指定仓库内按关键词与限定符检索 issue 与 pull request。
-## 支持 GitHub 检索语法（label:、in:title、created:>2026-06-01、is:issue 等），
-## 用于提交前查重、检索历史讨论、定位相关回归报告。
-##
-## 注意：搜索 API 未认证时限制为 10 次/分钟，调用时应尽量合并关键词、减少次数。
+# GitHub Issue / PR 搜索工具
+#
+# 通过 GitHub 搜索 API 在指定仓库内按关键词与限定符检索 issue 与 pull request。
+# 支持 GitHub 检索语法（label:、in:title、created:>2026-06-01、is:issue 等），
+# 用于提交前查重、检索历史讨论、定位相关回归报告。
+#
+# 注意：搜索 API 未认证时限制为 10 次/分钟，调用时应尽量合并关键词、减少次数。
 
 # --- Enums / Constants ---
 

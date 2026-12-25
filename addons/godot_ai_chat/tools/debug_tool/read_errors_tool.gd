@@ -8,7 +8,7 @@ const EditorConsoleReader := preload("res://addons/godot_ai_chat/src/helper/edit
 
 func _init() -> void:
 	tool_name = "read_errors"
-	tool_description = "Read the Debugger panel — the error and warning history of game runtime, plus the Stack Trace tab's reason banner. A script parse error never reaches the Output panel: while the game is paused on it only the banner holds it, and it enters the Errors list only after execution continues — so read both."
+	tool_description = "Read game runtime error messages from Error Tab of Editor Debugger Panel. NOTE: s script parse error never reaches the Error Tab."
 
 
 func get_parameters_schema() -> Dictionary:

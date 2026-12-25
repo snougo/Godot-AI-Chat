@@ -7,7 +7,7 @@
 
 ## 1 调用前必须知道的四条
 
-1. **只对 `debug_launch` 启动的游戏有效**。游戏侧的 `AiDebugProbe` 节点是前提；
+1. **只对 `debug_launch` 启动的游戏有效**。游戏侧的 `DebugProbe` 节点是前提；
    `run_game` / 手动 F5 起的游戏里没有它，调用会直接报错。
    `debug_launch` 会等到探针握手成功（最多 15 秒）才返回，返回值里带探针版本与支持的能力清单；
    如果返回值说「没等到握手」，先看 `read_output`，等游戏起来再调 step。
@@ -28,6 +28,8 @@
 | `plan` | array | 帧偏移动作，见第 3 节 |
 | `samples` | array | 要采样的帧偏移；**空 = 只采最后一帧** |
 | `watch` | array | 采样哪些观测，默认 `["pose", "errors"]`，见第 4 节 |
+| `until` | array（或单个对象） | **提前结束**：与 `check` 同形状的条件（`sample`/`path`/`op`/`value`），**任意一条**在本帧通过就结束本步。见下一小节 |
+| `delta` | bool | `true` 时，除第一条外的采样只给**相对上一条的差异**，不重复整份样本。默认 `false` |
 | `timeout` | number | 等待回执的秒数。**不传则按帧数估算**：`frames / 速率 × 2 + 2`（physics 用 `Engine.physics_ticks_per_second`，idle 按 60fps 估），下限 5 秒 |
 
 ### `physics` 还是 `idle`
@@ -41,11 +43,48 @@
 实测：物理步进**不保证**对应一次 `_process`（TPS Demo 上 30 物理帧只走完 77% 的应走距离）。
 反过来，`idle` 的 delta 随真实时间浮动，**不要**用它做精确位移断言。
 
+### `until`：条件成立就停
+
+```jsonc
+{"frames": 100, "watch": ["pose", "errors"],
+ "until": {"sample": "pose", "path": "on_floor", "op": "==", "value": true}}
+{"frames": 600, "plan": [{"at": 0, "press": ["ui_up"]}],
+ "samples": [0, 1, 2], "delta": true,
+ "until": [{"sample": "pose", "path": "on_wall", "op": "==", "value": true},
+           {"sample": "errors", "path": "0/message", "op": "contains", "value": "died"}]}
+```
+
+- 每条就是一个 `check` 条件（同一套 `sample` / `path` / `op` / `value`），**任意一条通过**就停。
+- 在**每帧末尾**、断言之后求值；命中帧计入本步，`frame_end` 是命中那一帧。
+- 条件永真会在**第 0 帧**就停（`frame_end = frame_start + 1`）——这是特性，不是没跑（见第 10 节第 16 条）。
+- 命中与否看回执的 `until`（见第 6 节）：`met`、`at`（步内偏移）、`index`（第几条命中）、
+  `result`（命中那条的完整断言行）；没命中时 `last` 是**最后一帧**的评估结果。
+- 写错形状不会被静默忽略：整条 `until` 以 `kind: "plan", until: true, dropped: true` 的报错行拒绝（见 9.1）。
+- 提前停下时，**没跑到的 plan 条目**（`at` ≥ 实际跑了帧数）会各报一行 `dropped`（见 9.1）。
+
+### `delta`：只报变化
+
+`samples` 多条时，第一条仍给完整样本；其后的每条变成：
+
+```jsonc
+{"frame": 4, "delta": {"identical": false, "count": 2, "truncated": false,
+  "differences": [{"path": "/frame", "baseline": 2, "current": 4, "kind": "changed"}]}}
+```
+
+- 每条差异对比的是**上一条完整样本**，`path` 是 diff 路径（如 `/pose/moved_frames`）。
+- 没变化就是 `identical: true`（没东西可读，但"没变化"本身是答案）。
+- 适合长轨迹：`until` + `delta` 组合能把"跑到出事为止"的观察压成几十行。
+- `delta` 只影响 `samples` 的呈现，**不影响 `check` / `until`**：它们始终读完整观测。
+
 ---
 
 ## 3 `plan`：13 个键
 
 `at` 是帧偏移（从本步第一帧算起）。同一个 `at` 里的多个键按对象顺序执行。
+
+每个键的 payload 形状由探针在 hello 里公布（`schemas`），编辑器侧在**发送前**按它校验：
+写错形状的请求不会发出去，回执给出期望形状与 `example`（见 9.2）。
+游戏侧还会再校验一次：真到了游戏那边的畸形 payload 变成一条 `kind: "plan"` 的报错行，不会静默空转（见 9.1）。
 
 ### 3.1 输入类
 
@@ -319,6 +358,7 @@ apply_plan(N)      帧边界：上一帧末注入，决定第 N+1 帧做什么
 _run_queries(N)    帧末：物理查询（结果按 as 粘住）
 collect(watch)     帧末：采样
 _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
+_run_until(N)      帧末：until 条件（读的也是本帧末的数据）；命中则本步在这里结束
 ```
 
 - `at: N` 的 `query` / `check` 与 `samples` 里的 `N` 看到的是**同一帧末**。
@@ -332,15 +372,21 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 ```jsonc
 {
   "unit": "physics",
-  "frame_start": 3, "frame_end": 33,       // 本步前后的计数器（该单位）
+  "frame_start": 3, "frame_end": 33,       // 本步前后的计数器（该单位；until 提前停时按实际帧数）
   "dt": 0.0167,                            // idle 时另有 dt_max
+  "clocks": {"physics": 33, "idle": 0},    // 两种计数器各自的总数（跨单位对照用，不相减）
   "results": [ ...plan 动作回执、query 结果、check 行... ],
-  "samples": [ {"frame": 33, "pose": {...}} ],
+  "samples": [ {"frame": 33, "pose": {...}} ],   // delta: true 时第 2 条起是 {"frame", "delta": {...}}
+  "until": { "met": true, "at": 12, "index": 0, "result": {...} },
+                                           // 未命中：{"met": false, "at": -1, "last": [最后一帧的评估行]}
+                                           // 仅请求带 until 时出现
+  "delta": true,                           // 仅请求 delta: true 时出现
   "replay": { ...仅在使用 replay 时... }
 }
 ```
 
 `results` 里可能出现的行类型：`kind` 为 `press/click/type/set/drag/hover/select/probe/listen/contact/query/check/replay/plan`。
+整份返回是**紧凑单行 JSON**（不缩进），直接当数据读，不要依赖换行排版。
 
 ---
 
@@ -348,7 +394,7 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 
 | 状态 | 生命周期 |
 |---|---|
-| `results` / `checks` / `queries`（本步登记的）/ `replay_request` | **每步清空** |
+| `results` / `checks` / `queries`（本步登记的）/ `replay_request` / `until` 条件与 `delta` 开关 | **每步清空**（后两者是请求的一部分，只活在本步） |
 | `probe` 订阅、`listen` 订阅与记录、`contact` 订阅 | **跨步存活** |
 | `query` 结果（按 `as`） | **跨步粘住**（第 30 帧的射线第 200 帧仍可断言） |
 | 按住的输入 | step 结束 / 清理时松开 |
@@ -402,6 +448,18 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 
 见 `how_to_get_screenshot_for_game_runtime.md` 第 11 节（含侦察循环与 `query` 配方）。
 
+### 8.5 跑到条件成立为止（`until` + `delta`）
+
+```jsonc
+{"frames": 300, "unit": "physics", "watch": ["pose", "errors"], "delta": true,
+ "samples": [0, 1, 2], "plan": [{"at": 0, "press": ["ui_up"]}],
+ "until": {"sample": "pose", "path": "on_wall", "op": "==", "value": true}}
+```
+
+- 撞墙即停：回执 `until.met: true`，`frame_end` 是撞上的那一帧；没撞上就跑满 300 帧、`until.met: false`。
+- 用 `until` 代替"猜帧数 → 采样 → 再 step"，省掉多轮模型往返；`samples` 只在需要时间线时给。
+- `check` 照常写：断言与 `until` 都在帧末求值，互不影响。
+
 ---
 
 ## 9 失败与错误对照
@@ -423,19 +481,26 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 | `{"kind": "plan", "clamped": true, "error": "a step runs between 1 and 600 frames: ..."}` | `frames` 超出 1~600，实际按上限执行 |
 | `{"kind": "plan", "dropped": true, "sample": N, "error": "...sample offset N never happens"}` | `samples` 里的偏移超出本步帧数，该次采样不会发生 |
 | `{"error": "...; one replay per step"}` | 一个 step 写了两次 `replay` |
+| `{"kind": "plan", "key": "click", "error": "payload for 'click' is malformed: ... (expected ...)"}` | 游戏侧校验：payload 形状不符该键的 schema（编辑器侧通常已先拦下，见 9.2）；该动作未执行 |
+| `{"kind": "plan", "until": true, "dropped": true, "error": "until[0]: ... (expected ...)"}` | `until` 形状不对：整条 `until` 被忽略，本步按 `frames` 跑满（**不是**条件一直不成立） |
+| `{"kind": "plan", "at": N, "dropped": true, "error": "the step stopped after K frames (\"until\" met), so offset N never ran"}` | `until` 提前结束，`at: N` 的动作没轮到（与"偏移超出本步帧数"同一格式） |
 
 ### 9.2 工具侧失败（没有结果，只有 `Error: ...`）
 
 | 回执 | 含义 |
 |---|---|
-| `Error: no running game has an AiDebugProbe node. Launch one with debug_launch.` | 游戏不是 `debug_launch` 起的，或已经结束 |
+| `Error: no running game has a DebugProbe node. Launch one with debug_launch.` | 游戏不是 `debug_launch` 起的，或已经结束 |
 | `Error: the AI Debug Probe channel is not registered. ...` | 插件侧通道没注册（`godot_ai_chat` 未启用 / 探针模块缺失） |
-| `Error: this game's probe build does not support: ...` | 请求里有该 build 不认识的 plan/watch 键；回执同时列出它支持的键与探针版本 |
+| `Error: this game's probe build does not support: ...` | 请求里有该 build 不认识的 plan/watch 键，或它未宣告支持的 `until` / `delta`；回执同时列出它支持的键与探针版本 |
+| `Error: the request was not sent: ...` | **形状校验未过，请求没发给游戏**。回执给出期望形状与 `example`，照它改 payload 即可（`plan[].at` 必须是数字；`until` 走同一套 check 形状） |
 | `Error: no reply from the game within X s. ...` | 发出去了，游戏在 `timeout` 内没走完这一帧（原因见 9.3）。回执会同时提示：长步进可能只是还没跑完，可以加大 `timeout` 再来一次 |
 | `Error: the game's probe has not finished starting (no capability handshake yet). ...` | 会话已建立但还没收到 hello（游戏仍在启动）。等一下就重试，不要当成版本不匹配 |
 | `Error: no reply: the probe session is gone ...` | 等待期间调试会话没了（游戏被停 / 调试器断开），重新 `debug_launch` |
 | `Error: a step is already running` | 上一步还没结束（游戏侧原话，工具原样转出）；多半就是 9.3 那种情况 |
 | `Error: the step stopped advancing: ...` | 游戏侧 watchdog 判定这一帧卡住了（如采样代码里出错） |
+
+「已经有一个 step 在跑」与「stopped advancing」两类回执在游戏侧带回执码 `code`（`busy` / `wedged`），
+工具按回执码套用 9.3 的提示，不依赖错误文案的措辞。
 
 ### 9.3 「游戏卡在脚本错误」——最常见的"探针没反应"
 
@@ -456,7 +521,7 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 
 ---
 
-## 10 已知坑（12 条）
+## 10 已知坑（17 条）
 
 1. **`velocity` 不可信**：`move_and_slide()` 会就地把撞墙后的速度改成 0，和"没有输入"无法区分。
    判断"有没有在走"只看 `pose.moved`。
@@ -484,6 +549,10 @@ _run_checks(N)     帧末：断言（读得到本帧的 query 结果）
 	`widest` 三个一起，只看 `forward.distance` 必然误判。
 15. **2D 场景里所有长度都是像素**：`scan` 的 `length` / `radius` / `need`、`near` 的 `radius`
 	都按像素写，别照搬 3D 的"米"。
+16. **`until` 永真会在第 0 帧就停**：条件一开始就成立时 `frame_end` 只比 `frame_start` 大 1，
+	不是"没跑"。想观察过程再停，条件要选"现在不成立、以后才成立"的字段（如 `on_wall`、`moved/2`）。
+17. **`delta` 不是全量样本**：`delta: true` 时只有第一条采样完整，后面的要沿 `differences` 读；
+	差异相对的是**上一条采样的完整样本**，不是上一步。`check` / `until` 读的始终是完整观测，不受影响。
 
 ---
 

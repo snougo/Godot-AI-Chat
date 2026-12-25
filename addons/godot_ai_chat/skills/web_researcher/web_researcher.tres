@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="GAC_AiSkill" format=3 uid="uid://bbi88k8pfcu0h"]
+
+[ext_resource type="Script" uid="uid://cj724ogqf4e6y" path="res://addons/godot_ai_chat/src/custom_data/ai_skill.gd" id="1_g1dje"]
+
+[resource]
+script = ExtResource("1_g1dje")
+skill_name = "Web Researcher"
+description = "本技能用于信息收集，支持本地 Godot 文档、联网搜索以及GitHub仓库三个信息源。"
+instruction_file = "res://addons/godot_ai_chat/skills/web_researcher/Skill.md"
+tools = Array[String](["uid://ujbfyiljk3xr", "uid://b5o8vrvo3s5vy", "uid://6ashpgdvdjn5", "uid://71ehks6a2clq", "uid://gnjkt4tdi3dh", "uid://bojxbotkycxnx", "uid://cldpj3j0cu5v3", "uid://bjh7rwfamli6r", "uid://21iafmlnfos1", "uid://ppmhsn8q00tg", "uid://bj7fq2da1s8gy", "uid://bix0wjn7bv0rd", "uid://olbkap5uymym", "uid://c3b0egv3oobp0"])

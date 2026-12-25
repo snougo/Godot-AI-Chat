@@ -2,7 +2,8 @@ extends GAC_EditorTool
 
 # 读取指定文件的内容（支持脚本、资源、文本、图片元数据等）。
 # 文件类型根据扩展名自动推断，无需手动指定。
-# 单次输出受字符预算限制：超出后原位省略数值块 / 截断尾部，并可用 start_line、line_count 分段续读。
+# 输出策略：脚本未超 SCRIPT_FULL_BUDGET_CHARS 时返回完整源码，超预算返回骨架（签名 / 注释 / 行区间，可用 start_line、line_count 精读）；
+# 场景返回结构摘要；资源返回完整内容（.res 含默认值）；文本类在 TEXT_FILE_BUDGET_CHARS 处尾截断，可用 start_line、line_count 续读。
 # 不包含文件夹结构读取功能（该功能已移至 manage_folder_tool）。
 
 
@@ -31,7 +32,7 @@ const LINE_WINDOW_FILE_TYPES: Dictionary = {
 
 func _init() -> void:
 	tool_name = "read_file"
-	tool_description = "Reads a file. Support: gd, gdshader, glsl, md, json, cfg, txt, godot, uid, import, tres, res, tscn, scn, and image_meta(jpg/jpeg/png)."
+	tool_description = "Reads a file. Supports: gd, gdshader, glsl, md, json, cfg, txt, godot, uid, import, tres, res, tscn, scn, and image_meta(jpg/jpeg/png). Scripts: full source, or an outline (signatures, comments, line ranges) when over budget — use start_line/line_count to read exact ranges. Scenes: structural summary. Resources: full content. Text: cut at budget, continue with start_line."
 
 
 # --- Public Functions ---

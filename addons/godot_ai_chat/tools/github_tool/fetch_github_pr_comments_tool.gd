@@ -1,8 +1,8 @@
 extends GAC_BaseGithubTool
 
-## GitHub Pull Request 讨论评论工具
-##
-## 通过 GitHub API 获取单个 Pull Request 的讨论评论（issue comments endpoint）。
+# GitHub Pull Request 讨论评论工具
+#
+# 通过 GitHub API 获取单个 Pull Request 的讨论评论（issue comments endpoint）。
 
 # --- Enums / Constants ---
 

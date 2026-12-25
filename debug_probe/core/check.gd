@@ -16,6 +16,19 @@ const Value := preload("res://debug_probe/core/value.gd")
 const EPSILON: float = 0.001
 const OPS: Array[String] = ["==", "!=", "<", "<=", ">", ">=", "has", "missing", "contains"]
 
+# Shape of one assertion (see core/schema.gd): advertised in the hello, so the editor and the game
+# both reject a malformed check before it can become a silent no-op.
+const SCHEMA_ENTRY: Dictionary = {
+	"object": {},
+	"optional": {
+		"sample": "string",
+		"path": {"one_of": ["string", {"array": "string"}]},
+		"op": {"enum": OPS},
+		"value": "any",
+	},
+}
+const SCHEMA_PAYLOAD: Dictionary = {"one_of": [SCHEMA_ENTRY, {"array": SCHEMA_ENTRY}]}
+
 # --- Public Functions ---
 
 # Runs every check scheduled for the end of frame p_offset.

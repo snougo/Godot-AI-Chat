@@ -3,53 +3,39 @@ extends RefCounted
 # 文件内容读取器
 #
 # 负责把磁盘上的文件转成可直接喂给模型的 Markdown 文本。
-# 对超过字符预算（MAX_OUTPUT_CHARS）的内容做分层压缩，避免网格 / 几何缓冲等
-# 无意义数据撑爆上下文，同时保证结构性信息不被误伤：
+# 预算策略（不同文件类型相互独立）：
 #
-# 1. 数值块省略：Packed*Array(...) 这类长数值字面量在原位替换为
-#    "…N values elided…"，属性名、类型、元素个数全部保留。
-# 2. 超长单行截头：只保留前 LONG_LINE_HEAD_CHARS 个字符，并标注省略的字符数。
-# 3. 按行截尾：断点处留标记，写明被省略的行号区间与续读方式
-#    （read_file 的 start_line / line_count 参数），保证截断不是死路。
-#
-# 压缩只在超预算时发生：未超预算时输出与旧实现完全一致（零噪音）。
+# 1. 脚本（gd / gdshader / glsl）：
+#    - 未超 SCRIPT_FULL_BUDGET_CHARS → 返回完整源码；
+#    - 超预算 → 返回骨架（签名 + 注释 + 行区间，函数体省略），可用 start_line / line_count 精读。
+# 2. 场景（tscn / scn）：结构化摘要（场景树 + 资源清单 + 节点覆写 + 信号连接），不应用预算。
+# 3. 资源（tres / res）：.tres 原文直出；.res 全属性（含默认值）；不应用预算。
+# 4. 文本（md / json / cfg / txt / godot / uid / import）：应用 TEXT_FILE_BUDGET_CHARS，
+#    在预算处从尾部截断（不省略中间、不保留尾部），并提示总行数 / 已读行数。
+# 5. 图片元数据：只返回路径 / 尺寸 / 文件大小。
 
 
 # --- Constants ---
 
-# 单次读取返回的字符预算（约 8k tokens 的代码量）
-const MAX_OUTPUT_CHARS: int = 30000
+const GDScriptTokenizer := preload("res://addons/godot_ai_chat/src/helper/gdscript_tokenizer.gd")
 
-# 为标题行 / 压缩说明预留的空间，正文预算 = MAX_OUTPUT_CHARS - 此值
-const OUTPUT_RESERVE_CHARS: int = 600
+# 纯文本文件（md / json / cfg / txt / godot / uid / import）单次读取的字符预算
+const TEXT_FILE_BUDGET_CHARS: int = 30000
 
-# 单行长度上限，超出即截头
-const MAX_SINGLE_LINE_CHARS: int = 1200
+# 代码文件（gd / gdshader / glsl）全量返回阈值：源码字符数 <= 此值 -> 原文全量；> 此值 -> 返回骨架
+const SCRIPT_FULL_BUDGET_CHARS: int = 30000
 
-# 超长行截头后保留的字符数
-const LONG_LINE_HEAD_CHARS: int = 800
+# 骨架自身的降级阈值：骨架超长时先去注释行，仍超则兜底截断
+const SCRIPT_OUTLINE_BUDGET_CHARS: int = 15000
 
-# 单个区段头显示的最大字符数（超出后按空格回退截断）
-const MAX_SECTION_HEADER_CHARS: int = 90
+# 骨架内单条声明折叠后最多展示的字符数（超出只保留首行）
+const OUTLINE_DECL_MAX_CHARS: int = 200
 
-# 数值块被省略的最小字符长度与最小元素数（低于任一阈值视为有语义的小数据，原样保留）
-const MIN_ELIDE_CHARS: int = 80
-const MIN_ELIDE_VALUES: int = 16
+# 函数体不超过该行数时，骨架直接内联完整源码（避免小函数还要回读）
+const OUTLINE_INLINE_BODY_MAX_LINES: int = 3
 
-# 省略区间段落索引的最大条目数（避免索引本身吃掉预算）
-const MAX_SECTION_HEADERS: int = 8
-
-# "Packed" 到 "(" 之间允许的最大字符数，超出说明不是 Packed 数组字面量
-const PACKED_TYPE_MAX_CHARS: int = 40
-
-# 小数组成员原样展示的最大元素数（超过后只报类型与元素个数）
+# 小数组 / 字典 / Packed 数组的值原样展示的元素上限（超出只报类型与元素个数）
 const SMALL_PACKED_PREVIEW_ITEMS: int = 8
-
-# 截断时头部保留的预算比例（其余留给尾部）
-const HEAD_KEEP_RATIO: float = 0.6
-
-# 截断断点向段落边界对齐时的搜索窗口（字符）；只对齐到更内侧，绝不超出预算
-const BOUNDARY_SNAP_WINDOW: int = 1500
 
 # 需要按"只报元素个数"处理的 Packed 数组类型
 const PACKED_ARRAY_TYPES: Array[int] = [
@@ -65,10 +51,7 @@ const PACKED_ARRAY_TYPES: Array[int] = [
 	TYPE_PACKED_COLOR_ARRAY,
 ]
 
-# 单个内联子资源最多展示的非默认属性条数（避免复杂材质等刷屏）
-const MAX_INLINE_RESOURCE_PROPERTIES: int = 24
-
-# 内联子资源摘要中跳过的无信息量元属性
+# 内联子资源收集时跳过的无信息量元属性
 const SKIPPED_INLINE_RESOURCE_PROPERTIES: Array[String] = [
 	"resource_local_to_scene",
 	"resource_path",
@@ -77,14 +60,16 @@ const SKIPPED_INLINE_RESOURCE_PROPERTIES: Array[String] = [
 ]
 
 
-#  --- 脚本读取 ---
-
+# 读取脚本内容
+# 不超预算：返回完整源码；超预算：返回骨架（outline）；
+# 传了 start_line / line_count 的行窗口：按窗口原样返回
 static func read_script_content(p_path: String, p_start_line: int = 1, p_line_count: int = 0) -> Dictionary:
 	if not FileAccess.file_exists(p_path):
 		return {"success": false, "data": "Error: File not found: " + p_path}
 	
 	var source_code: String = ""
-	if p_path.get_extension().to_lower() in ["gd", "gdshader"]:
+	var ext: String = p_path.get_extension().to_lower()
+	if ext in ["gd", "gdshader"]:
 		# .gd / .gdshader 一律直读磁盘：编辑器环境下 load() 会命中 ResourceCache 的旧资源实例
 		# （文件被外部改写后不会自动重载），source_code 是过期内容。
 		# 读文件必须反映磁盘真相，否则写工具的"成功"永远无法被验证。
@@ -97,37 +82,55 @@ static func read_script_content(p_path: String, p_start_line: int = 1, p_line_co
 			return {"success": false, "data": "Error: File is empty: " + p_path}
 	else:
 		var resource: Resource = load(p_path)
-		
 		if resource is Script:
 			if not resource.has_source_code():
 				return {"success": false, "data": "Error: Script has no source code: " + p_path}
 			source_code = resource.source_code
 		elif resource is Shader:
 			source_code = resource.get_code()
-			if source_code.is_empty():
-				return {"success": false, "data": "Error: Shader has no source code: " + p_path}
 		else:
 			var file2: FileAccess = FileAccess.open(p_path, FileAccess.READ)
 			if not is_instance_valid(file2):
 				return {"success": false, "data": "Error: Failed to open file: " + p_path}
 			source_code = file2.get_as_text()
 			file2.close()
-			if source_code.is_empty():
-				return {"success": false, "data": "Error: File is empty: " + p_path}
+		if source_code.is_empty():
+			return {"success": false, "data": "Error: File is empty: " + p_path}
 	
-	var extension: String = p_path.get_extension().to_lower()
 	var lang_tag: String = "gdscript"
-	match extension:
-		"gdshader", "gdshaderinc":  lang_tag = "gdshader"
+	match ext:
+		"gdshader", "gdshaderinc": lang_tag = "gdshader"
 		"glsl":                     lang_tag = "glsl"
 	
-	var window: Dictionary = _apply_line_window(source_code, p_start_line, p_line_count)
-	var compacted: Dictionary = _prepare_body(window["text"], window, true)
+	var header: String = "Content for Script: `%s`" % p_path.get_file()
 	
-	var md: String = "Content for Script: `%s`" % p_path.get_file()
-	# md += _add_line_numbers(source_code)
-	# 现在可以通过工具 ge_code_line_number 来精确获取代码行号了
-	return {"success": true, "data": _build_output(md, compacted, lang_tag)}
+	# 显式行窗口：按窗口切片原样返回（切片本身超预算时，在预算处截断并提示续读）
+	var window: Dictionary = _apply_line_window(source_code, p_start_line, p_line_count)
+	if window["windowed"]:
+		var window_notices: Array[String] = []
+		var total_lines: int = int(window["total"])
+		var start_line: int = int(window["start"])
+		window_notices.append("Lines %d-%d of %d requested (a deliberate window, not the whole file)." % [start_line, int(window["end"]), total_lines])
+		var window_text: String = window["text"]
+		var window_cut: Dictionary = _truncate_at_budget(window_text, SCRIPT_FULL_BUDGET_CHARS)
+		if window_cut["truncated"]:
+			window_notices.append(_format_tail_cut_notice(window_cut, start_line, total_lines))
+			window_text = window_cut["text"]
+		return {"success": true, "data": _build_output(header, window_text, lang_tag, "[PARTIAL]", window_notices)}
+	
+	# 未超预算：返回完整源码
+	if source_code.length() <= SCRIPT_FULL_BUDGET_CHARS:
+		return {"success": true, "data": _build_output(header, source_code, lang_tag)}
+	
+	# 超预算：返回骨架（签名 + 注释 + 行区间）
+	var outline: Dictionary = _build_script_outline(p_path, source_code)
+	var outline_text: String = outline["text"]
+	var outline_notices: Array[String] = outline["notices"]
+	if outline_text.length() > SCRIPT_OUTLINE_BUDGET_CHARS:
+		outline_text = _degrade_outline(outline_text, SCRIPT_OUTLINE_BUDGET_CHARS)
+		outline_notices.append("Outline was reduced to fit SCRIPT_OUTLINE_BUDGET_CHARS (%d chars)." % SCRIPT_OUTLINE_BUDGET_CHARS)
+	
+	return {"success": true, "data": _build_output(header, outline_text, lang_tag, "[OUTLINE]", outline_notices)}
 
 
 #static func _add_line_numbers(p_source_code: String) -> String:
@@ -141,45 +144,54 @@ static func read_script_content(p_path: String, p_start_line: int = 1, p_line_co
 	#return result
 
 
-#  --- 资源文件读取（.tres / .res） ---
-
+# 读取资源文件内容
+# .tres：纯文本原文直出，不应用预算（仍支持行窗口）
+# .res：load() 后列出全部属性（含默认值，不做过滤），不应用预算
 static func read_resource_content(p_path: String, p_start_line: int = 1, p_line_count: int = 0) -> Dictionary:
 	if not FileAccess.file_exists(p_path):
 		return {"success": false, "data": "Error: File not found: " + p_path}
 	
 	var ext: String = p_path.get_extension().to_lower()
 	
-	# .tres 是纯文本，复用文本读取逻辑
+	# .tres 是纯文本：原文直出，不应用文本预算
 	if ext == "tres":
-		return read_text_content(p_path, p_start_line, p_line_count)
+		return _read_text_impl(p_path, p_start_line, p_line_count, 0, "Content for Resource: `%s`" % p_path.get_file())
 	
-	# .res 是二进制，用 load() 取元信息
+	# .res 是二进制：load() 后取全部属性（含默认值，不做过滤）
 	var resource: Resource = load(p_path)
 	if not resource:
 		return {"success": false, "data": "Error: Failed to load resource: " + p_path}
 	
-	# [性能] 与场景读取同理：属性可能上千条，统一收集后一次 join
 	var parts: PackedStringArray = PackedStringArray()
 	parts.append("- **Type**: %s" % resource.get_class())
-	parts.append("- **Path**: `%s`" % resource.resource_path)
+	parts.append("- **Path**: `%s`" % p_path)
 	if not resource.resource_name.is_empty():
 		parts.append("- **Name**: %s" % resource.resource_name)
 	
-	var has_props: bool = false
-	for p in resource.get_property_list():
-		if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
-			if not has_props:
-				parts.append("")
-				parts.append("**Properties:**")
-				has_props = true
-			parts.append("- **%s**: %s" % [p.name, _format_property_value(resource.get(p.name))])
+	var res_script: Variant = resource.get_script()
+	if res_script is Script:
+		var script_path: String = (res_script as Script).resource_path
+		parts.append("- **Script**: `%s`" % (script_path if not script_path.is_empty() else "<built-in script>"))
 	
-	var compacted: Dictionary = _compact_summary_body("".join(parts))
-	return {"success": true, "data": _build_output("Content for Resource: `%s`" % p_path.get_file(), compacted, "")}
+	parts.append("")
+	parts.append("**Properties (including defaults):**")
+	for prop in resource.get_property_list():
+		var usage: int = int(prop.usage)
+		if usage & (PROPERTY_USAGE_GROUP | PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_SUBGROUP):
+			continue
+		if not (usage & (PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_SCRIPT_VARIABLE)):
+			continue
+		var prop_name: String = str(prop.name)
+		if prop_name == "script":
+			continue
+		parts.append("- **%s**: %s" % [prop_name, _format_scene_value(resource.get(prop_name), p_path, {})])
+	
+	var body: String = "\n".join(parts)
+	
+	return {"success": true, "data": _build_output("Content for Resource: `%s`" % p_path.get_file(), body, "")}
 
 
-#  --- 场景文件读取（.tscn / .scn） ---
-
+# 读取场景文件内容（结构摘要：场景树 + 资源清单 + 节点覆写 + 信号连接，不应用预算）
 static func read_scene_content(p_path: String) -> Dictionary:
 	if not FileAccess.file_exists(p_path):
 		return {"success": false, "data": "Error: File not found: " + p_path}
@@ -195,13 +207,20 @@ static func read_scene_content(p_path: String) -> Dictionary:
 		return {"success": false, "data": "Error: SceneState is null for: " + p_path}
 	
 	var summary_body: String = _build_scene_state_summary(p_path, state)
-	var compacted: Dictionary = _compact_summary_body(summary_body)
-	return {"success": true, "data": _build_output("Content for Scene: `%s`" % p_path.get_file(), compacted, "")}
+	
+	return {"success": true, "data": _build_output("Content for Scene: `%s`" % p_path.get_file(), summary_body, "")}
 
 
-#  --- 文本文件读取 ---
+# --- 文本文件读取 ---
 
+# 读取纯文本文件内容（应用 TEXT_FILE_BUDGET_CHARS，撞预算处尾截断）
 static func read_text_content(p_path: String, p_start_line: int = 1, p_line_count: int = 0) -> Dictionary:
+	return _read_text_impl(p_path, p_start_line, p_line_count, TEXT_FILE_BUDGET_CHARS, "Content for File: `%s`" % p_path.get_file())
+
+
+# 文本类读取实现（p_budget <= 0 表示不限制预算）
+# [param p_header]: 首行标题
+static func _read_text_impl(p_path: String, p_start_line: int, p_line_count: int, p_budget: int, p_header: String) -> Dictionary:
 	if not FileAccess.file_exists(p_path):
 		return {"success": false, "data": "Error: File not found: " + p_path}
 	
@@ -212,36 +231,32 @@ static func read_text_content(p_path: String, p_start_line: int = 1, p_line_coun
 	file.close()
 	
 	var extension: String = p_path.get_extension().to_lower()
-	var is_json: bool = extension == "json"
-	if is_json:
-		var json: JSON = JSON.new()
-		if json.parse(content) == OK:
-			content = JSON.stringify(json.get_data(), "\t")
-	
 	var window: Dictionary = _apply_line_window(content, p_start_line, p_line_count)
-	var compacted: Dictionary = _prepare_body(window["text"], window, true)
-	# JSON 先被重新排版过，行号指向排版后的文本：必须明说，否则续读会错位
-	if is_json and compacted["is_partial"]:
-		var json_notices: Array[String] = compacted["notices"]
-		json_notices.push_front("JSON was reformatted (tab-indented) before reading: line numbers refer to the reformatted text, not the raw file.")
-		compacted["notices"] = json_notices
+	var notices: Array[String] = []
+	var text: String = window["text"]
+	var total_lines: int = int(window["total"])
+	var start_line: int = int(window["start"])
+	if window["windowed"]:
+		notices.append("Lines %d-%d of %d requested (a deliberate window, not the whole file)." % [start_line, int(window["end"]), total_lines])
 	
-	var file_name: String = p_path.get_file()
-	var header: String = "Content for File: `%s`" % file_name
+	if p_budget > 0:
+		var cut: Dictionary = _truncate_at_budget(text, p_budget)
+		if cut["truncated"]:
+			notices.append(_format_tail_cut_notice(cut, start_line, total_lines))
+			text = cut["text"]
 	
-	# txt / md 不加代码围栏，其余格式按扩展名推断语言标签
-	if extension in ["txt", "md"]:
-		return {"success": true, "data": _build_output(header, compacted, "")}
+	var fence: String = ""
+	if extension not in ["txt", "md"]:
+		fence = extension
+		if extension in ["godot", "import"]:
+			fence = "ini"
 	
-	var lang_tag: String = extension
-	match extension:
-		"godot", "import":  lang_tag = "ini"
+	var tag: String = "[PARTIAL]" if not notices.is_empty() else ""
 	
-	return {"success": true, "data": _build_output(header, compacted, lang_tag)}
+	return {"success": true, "data": _build_output(p_header, text, fence, tag, notices)}
 
 
-#  --- 图片元数据读取 ---
-
+# 图片元数据读取
 static func read_image_metadata(p_path: String) -> Dictionary:
 	if not FileAccess.file_exists(p_path):
 		return {"success": false, "data": "Error: File not found: " + p_path}
@@ -266,249 +281,38 @@ static func read_image_metadata(p_path: String) -> Dictionary:
 	md += "*   **Path**: `%s`\n" % p_path
 	md += "*   **Dimensions**: %d x %d pixels\n" % [texture.get_width(), texture.get_height()]
 	md += "*   **File Size**: %s\n" % _format_bytes(file_size_bytes)
+	
 	return {"success": true, "data": md}
 
 
 #  --- 输出装配与压缩 ---
 
-# 组装最终输出：首行标题 +（可选）[PARTIAL] 说明 + 正文（可选代码围栏）
+# 组装最终输出：首行标题（可选标记）+（可选）说明条目 + 正文（可选代码围栏）
 # [param p_header]: 首行标题（如 "Content for File: `x.tres`"）
-# [param p_compacted]: _prepare_body() / _compact_summary_body() 的返回值
+# [param p_body]: 正文
 # [param p_fence]: 代码围栏语言标签，空字符串表示不加围栏
-static func _build_output(p_header: String, p_compacted: Dictionary, p_fence: String) -> String:
-	var notices: Array[String] = p_compacted["notices"]
-	var is_partial: bool = p_compacted["is_partial"]
-	var body: String = p_compacted["text"]
-	
+# [param p_tag]: 标题后的标记（"[PARTIAL]" / "[OUTLINE]"，空字符串表示不标记）
+# [param p_notices]: 说明条目，仅在 p_tag 非空时输出
+static func _build_output(p_header: String, p_body: String, p_fence: String, p_tag: String = "", p_notices: Array[String] = []) -> String:
 	var chunks: PackedStringArray = PackedStringArray()
-	chunks.append(p_header + ("  [PARTIAL]" if is_partial else ""))
-	if is_partial:
-		# 把"内容不完整"放在最前面：模型读完首行就该知道这不是全量
-		chunks.append("(Partial content — read the notes below before drawing conclusions about this file. Structural lines are never altered; every abbreviation is counted in place.)")
-		for notice in notices:
+	chunks.append(p_header + ("  " + p_tag if not p_tag.is_empty() else ""))
+	if not p_tag.is_empty():
+		if p_tag == "[OUTLINE]":
+			chunks.append("(Outline — function bodies are omitted; line numbers are 1-based file lines. Read any range with read_file(path, start_line=L, line_count=N), or one function with get_code_line_number(path, search=\"name\", mode=\"function\").)")
+		else:
+			chunks.append("(Partial content — read the notes below before drawing conclusions about this file. Structural lines are never altered; every abbreviation is counted in place.)")
+		for notice in p_notices:
 			chunks.append("- " + notice)
 	
 	if p_fence.is_empty():
 		chunks.append("")
-		chunks.append(body)
+		chunks.append(p_body)
 	else:
 		chunks.append("```" + p_fence)
-		chunks.append(body)
+		chunks.append(p_body)
 		chunks.append("```")
 	
 	return "\n".join(chunks)
-
-
-# 正文压缩与"部分内容"说明
-# [param p_body]: 正文（行号与文件一致，或为生成式摘要）
-# [param p_window]: _apply_line_window() 的返回值
-# [param p_pageable]: 是否支持 start_line 续读（生成式摘要为 false）
-# [return]: {text: String, notices: Array[String], is_partial: bool}
-static func _prepare_body(p_body: String, p_window: Dictionary, p_pageable: bool) -> Dictionary:
-	var notices: Array[String] = []
-	var text: String = p_body
-	var budget: int = MAX_OUTPUT_CHARS - OUTPUT_RESERVE_CHARS
-	
-	# 调用方主动请求的行窗口：这是"刻意的部分读取"，需要提前声明
-	if p_window["windowed"]:
-		notices.append("Lines %d-%d of %d requested (a deliberate window, not the whole file)." % [p_window["start"], p_window["end"], p_window["total"]])
-	
-	# 第 1 层：省略 Packed*Array 数值块（网格顶点 / 索引缓冲的主战场）
-	if text.length() > budget:
-		var elided: Dictionary = _elide_packed_arrays(text)
-		if elided["blocks"] > 0:
-			text = elided["text"]
-			notices.append(_format_elide_notice(elided))
-	
-	# 第 2 层：超长单行截头（压成一行的 JSON、单行 base64 内嵌数据等）
-	if text.length() > budget:
-		var capped: Dictionary = _cap_long_lines(text)
-		if capped["lines"] > 0:
-			text = capped["text"]
-			notices.append("%d over-long line(s) cut after %d chars (~%s elided)." % [capped["lines"], LONG_LINE_HEAD_CHARS, _format_bytes(capped["saved_chars"])])
-	
-	# 第 3 层：保留头尾、省略中间，断点处留标记 + 说明续读方式
-	if text.length() > budget:
-		var truncated: Dictionary = _truncate_body(text, budget, int(p_window["start"]), p_pageable)
-		text = truncated["text"]
-		notices.append(truncated["notice"])
-	
-	return {"text": text, "notices": notices, "is_partial": not notices.is_empty()}
-
-
-# 压缩"生成式正文"（如 .scn / .res 的结构摘要：没有文件行号，也不支持行窗口续读）
-static func _compact_summary_body(p_body: String) -> Dictionary:
-	var total_lines: int = p_body.count("\n") + 1
-	var window: Dictionary = {
-		"text": p_body,
-		"start": 1,
-		"end": total_lines,
-		"total": total_lines,
-		"windowed": false,
-	}
-	return _prepare_body(p_body, window, false)
-
-
-# 省略 Packed*Array(...) 数据块，原位替换为带计数的标记
-# 只处理"单行内闭合"的形态，其余形态原样保留（交给后面的层处理）
-# [return]: {text: String, blocks: int, values: int, blob_chars: int, saved_chars: int, type_counts: Dictionary}
-static func _elide_packed_arrays(p_text: String) -> Dictionary:
-	var chunks: PackedStringArray = PackedStringArray()
-	var type_counts: Dictionary = {}
-	var blocks: int = 0
-	var values: int = 0
-	var blob_chars: int = 0
-	var saved_chars: int = 0
-	var copy_from: int = 0
-	var cursor: int = 0
-	var text_len: int = p_text.length()
-	
-	while cursor < text_len:
-		var start: int = p_text.find("Packed", cursor)
-		if start == -1:
-			break
-		
-		# 前置边界：不能是更长标识符的一部分（如 myPackedByteArray）
-		if start > 0 and _is_ident_char(p_text.unicode_at(start - 1)):
-			cursor = start + 1
-			continue
-		
-		var open_paren: int = p_text.find("(", start)
-		if open_paren == -1:
-			break
-		if open_paren - start > PACKED_TYPE_MAX_CHARS:
-			cursor = start + 1
-			continue
-		if not _is_packed_type_name(p_text.substr(start, open_paren - start)):
-			cursor = start + 1
-			continue
-		
-		var close_paren: int = p_text.find(")", open_paren)
-		if close_paren == -1:
-			break
-		
-		var type_name: String = p_text.substr(start, open_paren - start)
-		var run_len: int = close_paren + 1 - start
-		var marker: String = ""
-		var value_count: int = 0
-		var blob_len: int = 0
-		
-		# 形态一：纯数值序列，如 PackedFloat32Array(0, 0, 1, ...)
-		# 形态二：单个超长 base64 字符串，如 PackedByteArray("URKy...")
-		#         文本序列化的网格 / 蒙皮数据绝大多数是这种形态，必须单独覆盖
-		if _is_flat_value_run(p_text, open_paren + 1, close_paren):
-			value_count = _count_values(p_text, open_paren + 1, close_paren)
-			if run_len >= MIN_ELIDE_CHARS and value_count >= MIN_ELIDE_VALUES:
-				marker = "%s(…%d values elided…)" % [type_name, value_count]
-		else:
-			blob_len = _quoted_blob_length(p_text, open_paren + 1, close_paren)
-			if blob_len >= MIN_ELIDE_CHARS:
-				marker = "%s(…%d base64 chars, ~%s of raw bytes, elided…)" % [type_name, blob_len, _format_bytes(blob_len * 3 / 4)]
-		
-		if marker.is_empty():
-			cursor = close_paren + 1
-			continue
-		
-		chunks.append(p_text.substr(copy_from, start - copy_from))
-		chunks.append(marker)
-		copy_from = close_paren + 1
-		cursor = close_paren + 1
-		
-		blocks += 1
-		values += value_count
-		blob_chars += blob_len
-		saved_chars += run_len - marker.length()
-		type_counts[type_name] = int(type_counts.get(type_name, 0)) + 1
-	
-	chunks.append(p_text.substr(copy_from))
-	
-	return {
-		"text": "".join(chunks),
-		"blocks": blocks,
-		"values": values,
-		"blob_chars": blob_chars,
-		"saved_chars": saved_chars,
-		"type_counts": type_counts,
-	}
-
-
-# 超长单行截头：只保留前 LONG_LINE_HEAD_CHARS 个字符
-# [return]: {text: String, lines: int, saved_chars: int}
-static func _cap_long_lines(p_text: String) -> Dictionary:
-	var lines: PackedStringArray = p_text.split("\n")
-	var capped_lines: int = 0
-	var saved_chars: int = 0
-	
-	for i in range(lines.size()):
-		var line: String = lines[i]
-		if line.length() <= MAX_SINGLE_LINE_CHARS:
-			continue
-		var removed: int = line.length() - LONG_LINE_HEAD_CHARS
-		lines[i] = line.substr(0, LONG_LINE_HEAD_CHARS) + "…(+%d chars elided)…" % removed
-		capped_lines += 1
-		saved_chars += removed
-	
-	return {"text": "\n".join(lines), "lines": capped_lines, "saved_chars": saved_chars}
-
-
-# 超预算截断：保留头尾、省略中间
-# 场景 / 资源的"结构"集中在首尾（头部 ext_resource、尾部 [node] 与 [connection]），
-# 只砍尾部会把最该看的节点树砍掉，因此头尾各留一部分。
-# [param p_text]: 待截断正文
-# [param p_budget]: 正文预算（字符）
-# [param p_line_offset]: 正文首行在文件中的行号（1-based）
-# [param p_pageable]: 正文是否来自文件原始文本（false 时为生成式摘要）
-# [return]: {text: String, notice: String}
-static func _truncate_body(p_text: String, p_budget: int, p_line_offset: int, p_pageable: bool) -> Dictionary:
-	var total_lines: int = p_line_offset + p_text.count("\n")
-	var head_budget: int = int(p_budget * HEAD_KEEP_RATIO)
-	var head_cut: int = p_text.rfind("\n", head_budget)
-	if head_cut <= 0:
-		head_cut = head_budget
-	# 断点对齐到段落边界，避免尾部从某个节点的属性中间开始
-	head_cut = _snap_head_cut(p_text, head_cut)
-	
-	# 尾部预算 = 总预算 - 已用的头部；从后往前找行首，避免切断行
-	var tail_budget: int = p_budget - head_cut
-	var tail_start: int = p_text.length()
-	if tail_budget > 0:
-		var tail_newline: int = p_text.find("\n", p_text.length() - tail_budget)
-		if tail_newline != -1:
-			tail_start = tail_newline + 1
-	tail_start = _snap_tail_start(p_text, tail_start)
-	# 头尾重叠（正文过短或全是超长行）：退化为只保留头部
-	if tail_start <= head_cut:
-		tail_start = p_text.length()
-	
-	var head_text: String = p_text.substr(0, head_cut)
-	var tail_text: String = p_text.substr(tail_start)
-	var head_lines: int = head_text.count("\n") + 1
-	var tail_lines: int = 0
-	if not tail_text.is_empty():
-		tail_lines = tail_text.count("\n") + 1
-	
-	var omitted_from: int = p_line_offset + head_lines
-	var omitted_to: int = maxi(omitted_from, total_lines - tail_lines)
-	var omitted_label: String = _format_bytes(tail_start - head_cut)
-	var shown_lines: int = head_lines + tail_lines
-	
-	var text: String = head_text + "\n…\n[omitted: lines %d-%d, ~%s]\n…" % [omitted_from, omitted_to, omitted_label]
-	if not tail_text.is_empty():
-		text += "\n" + tail_text
-	
-	# 列出被省略区间内的区段头：避免"看不见就等于不存在"的误判
-	var section_index: String = _index_section_headers(p_text.substr(head_cut, tail_start - head_cut))
-	
-	var notice: String
-	if p_pageable:
-		notice = "%d of %d file lines shown (first %d, last %d; ~%s omitted in the middle). Read the gap with read_file(path, start_line=%d, line_count=%d); to locate a specific symbol, prefer search_in_files over reading whole files." % [shown_lines, total_lines, head_lines, tail_lines, omitted_label, omitted_from, omitted_to - omitted_from + 1]
-	else:
-		notice = "%d of %d summary lines shown (first %d, last %d; ~%s omitted in the middle). This kind of file is summarised structurally only — narrow the question (e.g. read the parent scene or the referenced sub-resource) instead of reading it whole." % [shown_lines, total_lines, head_lines, tail_lines, omitted_label]
-	
-	if not section_index.is_empty():
-		notice += " Sections inside the omitted range: %s." % section_index
-	
-	return {"text": text, "notice": notice}
 
 
 # 按行裁剪正文（1-based，越界自动收敛）
@@ -536,28 +340,38 @@ static func _apply_line_window(p_content: String, p_start_line: int, p_line_coun
 	}
 
 
-# 生成数据块省略说明（列出各类型被省略的块数与载荷规模）
-static func _format_elide_notice(p_elided: Dictionary) -> String:
-	var type_counts: Dictionary = p_elided["type_counts"]
-	var type_names: Array = type_counts.keys()
-	type_names.sort()
-	var type_summary: PackedStringArray = PackedStringArray()
-	for type_name in type_names:
-		type_summary.append("%s ×%d" % [type_name, type_counts[type_name]])
+# 在预算处截断：只保留开头一段（不省略中间、不保留尾部）
+# 优先在行边界处截断；首行本身超预算时按字符截断该行
+# [param p_text]: 待截断文本（通常是从 p_start_line 开始的文本或行窗口切片）
+# [param p_budget]: 字符预算（<= 0 表示不限制）
+# [return]: {text, truncated, shown_lines, partial_line, kept_chars}
+static func _truncate_at_budget(p_text: String, p_budget: int) -> Dictionary:
+	var text_len: int = p_text.length()
+	if p_budget <= 0 or text_len <= p_budget:
+		return {"text": p_text, "truncated": false, "shown_lines": p_text.count("\n") + 1, "partial_line": false, "kept_chars": text_len}
 	
-	var payload: PackedStringArray = PackedStringArray()
-	var value_count: int = int(p_elided["values"])
-	if value_count > 0:
-		payload.append("%d raw numeric value(s)" % value_count)
-	var blob_total: int = int(p_elided["blob_chars"])
-	if blob_total > 0:
-		payload.append("~%s of base64 payload" % _format_bytes(blob_total * 3 / 4))
+	var nl: int = p_text.rfind("\n", p_budget)
+	if nl <= 0:
+		var head: String = p_text.substr(0, p_budget)
+		return {"text": head, "truncated": true, "shown_lines": 1, "partial_line": true, "kept_chars": p_budget}
 	
-	return "%d data block(s) elided in place (%s; %s). Property names, element counts and every structural line are intact — the payloads themselves are not needed to read this file." % [
-		p_elided["blocks"],
-		", ".join(type_summary),
-		", ".join(payload),
-	]
+	var kept: String = p_text.substr(0, nl)
+	
+	return {"text": kept, "truncated": true, "shown_lines": kept.count("\n") + 1, "partial_line": false, "kept_chars": nl}
+
+
+# 生成"撞预算被尾截断"的说明条目
+# [param p_cut]: _truncate_at_budget() 的返回值
+# [param p_start_line]: 被截断文本首行在文件中的行号（1-based）
+# [param p_total_lines]: 文件总行数
+static func _format_tail_cut_notice(p_cut: Dictionary, p_start_line: int, p_total_lines: int) -> String:
+	var shown_lines: int = int(p_cut["shown_lines"])
+	var last_shown: int = p_start_line + shown_lines - 1
+	
+	if p_cut["partial_line"]:
+		return "Output budget reached in the middle of line %d (%d chars of that line shown); shown lines %d-%d of %d. Continue with read_file(path, start_line=%d, line_count=...)." % [last_shown, int(p_cut["kept_chars"]), p_start_line, last_shown, p_total_lines, last_shown]
+	
+	return "Output budget reached: shown lines %d-%d of %d; lines %d-%d were not included. Continue with read_file(path, start_line=%d, line_count=...)." % [p_start_line, last_shown, p_total_lines, last_shown + 1, p_total_lines, last_shown + 1]
 
 
 #  --- 通用格式化 ---
@@ -599,157 +413,9 @@ static func _format_bytes(p_bytes: int) -> String:
 		return "%.2f GB" % (p_bytes / (1024.0 * 1024.0 * 1024.0))
 
 
-#  --- 内部工具 ---
-
-# 判断字符码是否为标识符字符（字母、数字、下划线）
-static func _is_ident_char(p_code: int) -> bool:
-	return (
-		(p_code >= 0x30 and p_code <= 0x39)
-		or (p_code >= 0x41 and p_code <= 0x5A)
-		or (p_code >= 0x61 and p_code <= 0x7A)
-		or p_code == 0x5F
-	)
-
-
-# 判断 "Packed" 到 "(" 之间的片段是否为 Packed 数组类型名（如 PackedFloat32Array）
-static func _is_packed_type_name(p_name: String) -> bool:
-	if p_name.length() > PACKED_TYPE_MAX_CHARS:
-		return false
-	if not p_name.begins_with("Packed") or not p_name.ends_with("Array"):
-		return false
-	for i in range(p_name.length()):
-		if not _is_ident_char(p_name.unicode_at(i)):
-			return false
-	return true
-
-
-# 判断括号内是否为"扁平数值序列"：不含引号 / 换行 / 嵌套括号或中括号
-static func _is_flat_value_run(p_text: String, p_from: int, p_to: int) -> bool:
-	for i in range(p_from, p_to):
-		var code: int = p_text.unicode_at(i)
-		if (
-			code == 0x22 or code == 0x27 or code == 0x0A or code == 0x0D
-			or code == 0x28 or code == 0x29 or code == 0x5B or code == 0x5D
-			or code == 0x7B or code == 0x7D
-		):
-			return false
-	return true
-
-
-# 判断括号内是否为"单个超长字符串"（base64 载荷），返回其内容长度；不是则返回 0
-static func _quoted_blob_length(p_text: String, p_from: int, p_to: int) -> int:
-	if p_to - p_from < 2:
-		return 0
-	if p_text.unicode_at(p_from) != 0x22 or p_text.unicode_at(p_to - 1) != 0x22:
-		return 0
-	# 内部不允许再出现引号：出现说明是拼接 / 转义形态，不做处理
-	var probe: int = p_text.find("\"", p_from + 1)
-	if probe != -1 and probe < p_to - 1:
-		return 0
-	return p_to - p_from - 2
-
-
-# 统计括号内以逗号分隔的元素个数
-static func _count_values(p_text: String, p_from: int, p_to: int) -> int:
-	if p_to <= p_from:
-		return 0
-	var count: int = 1
-	var pos: int = p_from
-	while true:
-		var comma: int = p_text.find(",", pos)
-		if comma == -1 or comma >= p_to:
-			break
-		count += 1
-		pos = comma + 1
-	return count
-
-
-# 头部断点向内对齐：优先取最近的 "[section]" 行首，其次空行
-static func _snap_head_cut(p_text: String, p_pos: int) -> int:
-	var lower: int = maxi(0, p_pos - BOUNDARY_SNAP_WINDOW)
-	var section: int = p_text.rfind("\n[", p_pos)
-	if section != -1 and section >= lower:
-		return section
-	var blank: int = p_text.rfind("\n\n", p_pos)
-	if blank != -1 and blank >= lower:
-		return blank
-	return p_pos
-
-
-# 尾部起点向后对齐：优先取最近的 "[section]" 行首，其次空行之后
-static func _snap_tail_start(p_text: String, p_pos: int) -> int:
-	var limit: int = mini(p_text.length(), p_pos + BOUNDARY_SNAP_WINDOW)
-	var best: int = -1
-	var section: int = p_text.find("\n[", p_pos)
-	if section != -1 and section + 1 <= limit:
-		best = section + 1
-	var blank: int = p_text.find("\n\n", p_pos)
-	if blank != -1 and blank + 2 <= limit:
-		var candidate: int = blank + 2
-		if best == -1 or candidate < best:
-			best = candidate
-	return p_pos if best == -1 else best
-
-
-# 收集一段文本里的区段头（形如 "[node name=...]"），返回用逗号连接的索引串
-# 只认 "[小写标识符" 开头，排除 JSON / 代码里的数组字面量
-# 排序策略：[node] 优先（场景结构主体），同类 sub_resource 只列一次
-static func _index_section_headers(p_omitted: String) -> String:
-	var node_headers: PackedStringArray = PackedStringArray()
-	var other_headers: PackedStringArray = PackedStringArray()
-	var seen_types: Dictionary = {}
-	
-	for line in p_omitted.split("\n"):
-		if line.length() < 3 or not line.begins_with("["):
-			continue
-		var first: int = line.unicode_at(1)
-		if not ((first >= 0x61 and first <= 0x7A) or first == 0x5F):
-			continue
-		
-		# 节点是场景结构的主体，优先列出；同类 sub_resource 只列一次，
-		# 否则几十条 AnimationNode* 会把 node 挤掉
-		if line.begins_with("[node "):
-			node_headers.append(_short_header(line))
-			continue
-		var type_key: String = _header_group_key(line)
-		if seen_types.has(type_key):
-			continue
-		seen_types[type_key] = true
-		other_headers.append(_short_header(line))
-	
-	var merged: PackedStringArray = PackedStringArray()
-	merged.append_array(node_headers)
-	merged.append_array(other_headers)
-	if merged.size() > MAX_SECTION_HEADERS:
-		merged.resize(MAX_SECTION_HEADERS)
-		merged.append("…")
-	return ", ".join(merged)
-
-
-# 把区段头压到可读长度：按空格回退截断，绝不切在标识符中间
-static func _short_header(p_line: String) -> String:
-	if p_line.length() <= MAX_SECTION_HEADER_CHARS:
-		return "`%s`" % p_line
-	var cut: int = p_line.rfind(" ", MAX_SECTION_HEADER_CHARS)
-	if cut <= 0:
-		cut = MAX_SECTION_HEADER_CHARS
-	return "`%s…`" % p_line.substr(0, cut)
-
-
-# 区段头的去重键：sub_resource 按 type="..." 归并，其余按整行
-static func _header_group_key(p_line: String) -> String:
-	var type_pos: int = p_line.find("type=\"")
-	if type_pos == -1:
-		return p_line
-	var type_end: int = p_line.find("\"", type_pos + 6)
-	if type_end == -1:
-		return p_line
-	return p_line.substr(type_pos, type_end - type_pos + 1)
-
-
 #  --- 场景摘要构建辅助函数 ---
 
-# 将 SceneState 解析为四段式 Markdown 结构化摘要
+# 将 SceneState 解析为 Markdown 结构化摘要（场景树 + 资源清单 + 节点覆写 + 信号连接）
 static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> String:
 	var parts: PackedStringArray = PackedStringArray()
 	var node_count: int = p_state.get_node_count()
@@ -764,11 +430,17 @@ static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> S
 	# 收集内联子资源：Object instance_id -> {id: String, res: Resource}
 	var inline_map: Dictionary = {}
 	var inline_order: Array[Resource] = []
+	# 收集磁盘上的外部资源：resource_path -> class
+	var ext_map: Dictionary = {}
 	for i in range(node_count):
 		var prop_count: int = p_state.get_node_property_count(i)
 		for p_idx in range(prop_count):
+			var prop_name: String = str(p_state.get_node_property_name(i, p_idx))
 			var prop_val: Variant = p_state.get_node_property_value(i, p_idx)
 			_collect_inline_resources(prop_val, p_path, inline_map, inline_order)
+			# script 已在 Hierarchy 中以 [script: ...] 标出，避免 On disk 清单重复
+			if prop_name != "script":
+				_collect_external_resources(prop_val, p_path, ext_map)
 	
 	# 1. 节点树概览 (Hierarchy)
 	parts.append("")
@@ -806,17 +478,17 @@ static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> S
 			
 			var indent: String = "  ".repeat(depth)
 			var node_type: String = str(p_state.get_node_type(i))
-			
 			var inst_scene: PackedScene = p_state.get_node_instance(i)
 			var is_placeholder: bool = p_state.is_node_instance_placeholder(i)
 			
-			if node_type.is_empty():
-				if inst_scene != null:
-					node_type = "Instance"
-				elif is_placeholder:
-					node_type = "InstancePlaceholder"
-				else:
-					node_type = "InheritedNode"
+			# 节点类别：PackedScene 实例 / 占位实例 / 继承节点 / 普通节点（节点类型）
+			var kind_label: String = node_type
+			if inst_scene != null and not inst_scene.resource_path.is_empty():
+				kind_label = "PackedScene: %s" % inst_scene.resource_path
+			elif is_placeholder:
+				kind_label = "InstancePlaceholder: %s" % p_state.get_node_instance_placeholder(i)
+			elif node_type.is_empty():
+				kind_label = "InheritedNode"
 			
 			# 检查节点属性中的 unique_name_in_owner 与 script
 			var is_unique: bool = false
@@ -838,39 +510,38 @@ static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> S
 			
 			var prefix: String = "%" if is_unique else ""
 			var extra: String = ""
-			if inst_scene != null and not inst_scene.resource_path.is_empty():
-				extra += " [instance: %s]" % inst_scene.resource_path
-			elif is_placeholder:
-				extra += " [placeholder: %s]" % p_state.get_node_instance_placeholder(i)
-			
 			if not script_label.is_empty():
-				extra += " %s" % script_label
-			
+				extra += " [script: %s]" % script_label
 			var groups: PackedStringArray = p_state.get_node_groups(i)
 			if not groups.is_empty():
 				extra += " [groups: %s]" % ", ".join(groups)
 			
-			tree_lines.append("%s- %s%s (%s)%s" % [indent, prefix, display_name, node_type, extra])
+			tree_lines.append("%s- %s%s (%s)%s" % [indent, prefix, display_name, kind_label, extra])
 		
 		parts.append("```")
 		parts.append("\n".join(tree_lines))
 		parts.append("```")
 	
-	# 2. 内联子资源摘要 (Inline SubResources)
-	if not inline_order.is_empty():
+	# 2. 资源清单 (Resources)：只列类型与路径，不展开资源内部细节
+	var has_inline_res: bool = not inline_order.is_empty()
+	var has_ext_res: bool = not ext_map.is_empty()
+	if has_inline_res or has_ext_res:
 		parts.append("")
-		parts.append("### 2. Inline SubResources")
-		var default_cache: Dictionary = {}
-		for res in inline_order:
-			var entry: Dictionary = inline_map[res.get_instance_id()]
-			var sub_id: String = str(entry["id"])
-			var res_class: String = res.get_class()
-			var res_name_suffix: String = (" \"%s\"" % res.resource_name) if not res.resource_name.is_empty() else ""
-			var prop_summary: String = _format_inline_resource_summary(res, p_path, inline_map, default_cache)
-			if prop_summary.is_empty():
+		parts.append("### 2. Resources")
+		if has_inline_res:
+			parts.append("**Inline:**")
+			for res in inline_order:
+				var entry: Dictionary = inline_map[res.get_instance_id()]
+				var sub_id: String = str(entry["id"])
+				var res_class: String = res.get_class()
+				var res_name_suffix: String = (" \"%s\"" % res.resource_name) if not res.resource_name.is_empty() else ""
 				parts.append("- **[%s]** `%s`%s" % [sub_id, res_class, res_name_suffix])
-			else:
-				parts.append("- **[%s]** `%s`%s: %s" % [sub_id, res_class, res_name_suffix, prop_summary])
+		if has_ext_res:
+			parts.append("**On disk:**")
+			var ext_paths: Array = ext_map.keys()
+			ext_paths.sort()
+			for rpath in ext_paths:
+				parts.append("- `%s` (%s)" % [rpath, ext_map[rpath]])
 	
 	# 3. 节点覆写属性 (Node Overrides)
 	parts.append("")
@@ -922,7 +593,12 @@ static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> S
 			var display_path: String = "." if raw_path == "." else raw_path.lstrip("./")
 			var node_type: String = str(p_state.get_node_type(i))
 			if node_type.is_empty():
-				node_type = "Instance" if p_state.get_node_instance(i) != null else "InheritedNode"
+				if p_state.get_node_instance(i) != null:
+					node_type = "PackedScene"
+				elif p_state.is_node_instance_placeholder(i):
+					node_type = "InstancePlaceholder"
+				else:
+					node_type = "InheritedNode"
 			parts.append("- **`%s`** (%s):" % [display_path, node_type])
 			parts.append("\n".join(prop_lines))
 	
@@ -971,12 +647,14 @@ static func _build_scene_state_summary(p_path: String, p_state: SceneState) -> S
 # 判断资源是否为独立的外部磁盘文件（排除内联及 ::SubResource 路径）
 static func _is_external_resource(p_res: Resource, p_scene_path: String) -> bool:
 	var rpath: String = p_res.resource_path
+	
 	if rpath.is_empty():
 		return false
 	if rpath.contains("::"):
 		return false
 	if rpath == p_scene_path:
 		return false
+	
 	return true
 
 
@@ -1021,51 +699,29 @@ static func _collect_inline_resources(p_val: Variant, p_scene_path: String, p_ma
 		_collect_inline_resources(res.get(prop_name), p_scene_path, p_map, p_order)
 
 
-# 格式化内联子资源的非默认属性摘要
-static func _format_inline_resource_summary(p_res: Resource, p_scene_path: String, p_inline_map: Dictionary, p_default_cache: Dictionary) -> String:
-	if p_res is Script:
-		var scr: Script = p_res as Script
-		if scr.has_source_code():
-			var line_total: int = scr.source_code.count("\n") + 1
-			return "built-in script (%d lines)" % line_total
-		return "built-in script"
+# 递归收集属性值中的外部（磁盘）资源：resource_path -> class
+static func _collect_external_resources(p_val: Variant, p_scene_path: String, p_ext_map: Dictionary) -> void:
+	var type_id: int = typeof(p_val)
+	if type_id == TYPE_ARRAY:
+		var arr: Array = p_val as Array
+		for item in arr:
+			_collect_external_resources(item, p_scene_path, p_ext_map)
+		return
+	elif type_id == TYPE_DICTIONARY:
+		var dict: Dictionary = p_val as Dictionary
+		for k in dict:
+			_collect_external_resources(k, p_scene_path, p_ext_map)
+			_collect_external_resources(dict[k], p_scene_path, p_ext_map)
+		return
 	
-	var res_class: String = p_res.get_class()
-	if not p_default_cache.has(res_class):
-		p_default_cache[res_class] = ClassDB.instantiate(res_class) if ClassDB.can_instantiate(res_class) else null
-	var default_inst: Object = p_default_cache[res_class]
-	
-	var items: PackedStringArray = PackedStringArray()
-	var script_val: Variant = p_res.get_script()
-	if script_val is Script:
-		items.append("script=%s" % _format_scene_value(script_val, p_scene_path, p_inline_map))
-	
-	var truncated: bool = false
-	for prop in p_res.get_property_list():
-		var usage: int = int(prop.usage)
-		if not (usage & (PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_SCRIPT_VARIABLE)):
-			continue
-		if usage & (PROPERTY_USAGE_GROUP | PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_SUBGROUP):
-			continue
-		
-		var prop_name: String = str(prop.name)
-		if prop_name in SKIPPED_INLINE_RESOURCE_PROPERTIES:
-			continue
-		
-		var val: Variant = p_res.get(prop_name)
-		if default_inst != null and _scene_values_equal(val, default_inst.get(prop_name)):
-			continue
-		
-		if items.size() >= MAX_INLINE_RESOURCE_PROPERTIES:
-			truncated = true
-			break
-		
-		items.append("%s=%s" % [prop_name, _format_scene_value(val, p_scene_path, p_inline_map)])
-	
-	if truncated:
-		items.append("…(more omitted)")
-	
-	return ", ".join(items)
+	if not (p_val is Resource):
+		return
+	var res: Resource = p_val as Resource
+	if not _is_external_resource(res, p_scene_path):
+		return
+	var rpath: String = res.resource_path
+	if not p_ext_map.has(rpath):
+		p_ext_map[rpath] = res.get_class()
 
 
 # 格式化场景中的属性值（将内联资源映射为 SubResource_N，外部资源显示完整路径）
@@ -1115,28 +771,10 @@ static func _format_scene_value(p_val: Variant, p_scene_path: String, p_inline_m
 			return _format_property_value(p_val)
 
 
-# 比较属性值是否与默认值相等
-static func _scene_values_equal(p_a: Variant, p_b: Variant) -> bool:
-	if typeof(p_a) != typeof(p_b):
-		return false
-	match typeof(p_a):
-		TYPE_FLOAT:
-			return is_equal_approx(float(p_a), float(p_b))
-		TYPE_VECTOR2:
-			return (p_a as Vector2).is_equal_approx(p_b as Vector2)
-		TYPE_VECTOR3:
-			return (p_a as Vector3).is_equal_approx(p_b as Vector3)
-		TYPE_VECTOR4:
-			return (p_a as Vector4).is_equal_approx(p_b as Vector4)
-		TYPE_COLOR:
-			return (p_a as Color).is_equal_approx(p_b as Color)
-		_:
-			return p_a == p_b
-
-
 # 解析信号连接的 ConnectFlags 枚举为可读标签（忽略默认的 CONNECT_PERSIST）
 static func _format_connection_flags(p_flags: int) -> PackedStringArray:
 	var names: PackedStringArray = PackedStringArray()
+	
 	if p_flags & Object.CONNECT_DEFERRED:
 		names.append("DEFERRED")
 	if p_flags & Object.CONNECT_ONE_SHOT:
@@ -1145,4 +783,475 @@ static func _format_connection_flags(p_flags: int) -> PackedStringArray:
 		names.append("REFERENCE_COUNTED")
 	if p_flags & Object.CONNECT_APPEND_SOURCE_OBJECT:
 		names.append("APPEND_SOURCE_OBJECT")
+	
 	return names
+
+
+# --- 代码骨架生成 ---
+
+# 构建代码骨架文本（GDScript / Shader）
+# [return]: {text: String, notices: Array[String]}
+static func _build_script_outline(p_path: String, p_source: String) -> Dictionary:
+	var extension: String = p_path.get_extension().to_lower()
+	var source: String = p_source.replace("\r\n", "\n").replace("\r", "\n")
+	if extension in ["gdshader", "gdshaderinc", "glsl"]:
+		return _build_shader_outline(source)
+	
+	var lines: PackedStringArray = source.split("\n")
+	var total_lines: int = lines.size()
+	var line_info: Dictionary = _compute_line_info(source)
+	var out: PackedStringArray = PackedStringArray()
+	_outline_scan_gdscript(lines, 0, total_lines, 0, line_info, out)
+	
+	var notices: Array[String] = []
+	notices.append("File has %d lines; this outline omits function bodies. Read any range with read_file(path, start_line=L, line_count=N) using the `# Lx-Ly` annotations (line numbers are 1-based file lines)." % total_lines)
+	
+	return {"text": "\n".join(out), "notices": notices}
+
+
+# 骨架超预算时的降级：去掉纯注释行（GDScript 的 #、Shader 的 // 与 /* */），仍超则兜底截断
+static func _degrade_outline(p_text: String, p_budget: int) -> String:
+	if p_text.length() <= p_budget:
+		return p_text
+	var lines: PackedStringArray = p_text.split("\n")
+	var kept: PackedStringArray = PackedStringArray()
+	for line in lines:
+		var s: String = line.strip_edges()
+		if s.begins_with("#") or s.begins_with("//") or s.begins_with("/*") or s.begins_with("*"):
+			continue
+		kept.append(line)
+	var text: String = "\n".join(kept)
+	if text.length() > p_budget:
+		text = text.substr(0, p_budget) + "\n…(outline truncated)…"
+		
+	return text
+
+
+# 计算 GDScript 每行结束时的括号累计深度，并标记多行字符串内部的行
+# [return]: {depths: PackedInt32Array, string_rows: PackedByteArray}
+static func _compute_line_info(p_source: String) -> Dictionary:
+	var line_count: int = p_source.count("\n") + 1
+	var depths: PackedInt32Array = PackedInt32Array()
+	depths.resize(line_count)
+	
+	var string_rows: PackedByteArray = PackedByteArray()
+	string_rows.resize(line_count)
+	string_rows.fill(0)
+	
+	var tokens := GDScriptTokenizer.tokenize(p_source)
+	for tk in tokens:
+		var t: GDScriptTokenizer.Token = tk
+		if t.type == GDScriptTokenizer.TokenType.OPERATOR:
+			if t.value == "(" or t.value == "[" or t.value == "{":
+				depths[t.line - 1] += 1
+			elif t.value == ")" or t.value == "]" or t.value == "}":
+				depths[t.line - 1] -= 1
+		elif t.type == GDScriptTokenizer.TokenType.STRING:
+			var span: int = t.value.count("\n")
+			if span > 0:
+				var row_from: int = t.line - 1
+				var row_to: int = mini(row_from + span, line_count)
+				for r in range(row_from, row_to):
+					string_rows[r] = 1
+	
+	# 前缀和：depths[i] = 第 i 行结束时的累计深度
+	var acc: int = 0
+	for i in range(line_count):
+		acc += depths[i]
+		depths[i] = acc
+	
+	return {"depths": depths, "string_rows": string_rows}
+
+
+# 扫描 GDScript 源码并输出骨架行（顶层与内嵌 class 递归）
+# [param p_lines]: 源码行（0-based）
+# [param p_from]: 扫描起点（0-based）
+# [param p_to]: 扫描终点（0-based 独占）
+# [param p_base_indent]: 当前层级成员的缩进量
+# [param p_info]: _compute_line_info() 的返回值
+# [param p_out]: 输出行收集器
+static func _outline_scan_gdscript(p_lines: PackedStringArray, p_from: int, p_to: int, p_base_indent: int, p_info: Dictionary, p_out: PackedStringArray) -> void:
+	var pending: PackedStringArray = PackedStringArray()
+	var i: int = p_from
+	
+	while i < p_to:
+		var raw: String = p_lines[i]
+		var stripped: String = raw.strip_edges()
+		
+		if stripped.is_empty():
+			_outline_push_blank(p_out)
+			i += 1
+			continue
+		
+		if stripped.begins_with("#"):
+			p_out.append(raw)
+			i += 1
+			continue
+		
+		var indent: int = _outline_indent(raw)
+		if indent > p_base_indent:
+			# 正常情况下不会走到（块体已被整段跳过），保险起见跳过
+			i += 1
+			continue
+		
+		# 注解（@export / @onready / @rpc / @warning_ignore ...）挂到下一个声明上
+		if stripped.begins_with("@"):
+			pending.append(raw)
+			i += 1
+			continue
+		
+		# 函数
+		if stripped.begins_with("func ") or stripped.begins_with("static func "):
+			p_out.append_array(pending)
+			pending.clear()
+			i = _outline_emit_func(p_lines, i, p_to, p_info, p_out)
+			continue
+		
+		# 内嵌 class
+		if stripped.begins_with("class ") and stripped.ends_with(":"):
+			p_out.append_array(pending)
+			pending.clear()
+			var class_end: int = _outline_find_block_end(p_lines, i + 1, p_to, indent, p_info)
+			p_out.append(_outline_leading_ws(raw) + stripped + "  # L%d-%d (%d lines)" % [i + 1, class_end, class_end - i])
+			var child_indent: int = _outline_first_indent(p_lines, i + 1, class_end, p_info)
+			if child_indent > indent:
+				_outline_scan_gdscript(p_lines, i + 1, class_end, child_indent, p_info, p_out)
+			i = class_end
+			continue
+		
+		# 声明（signal / enum / const / var）
+		if stripped.begins_with("signal ") or stripped.begins_with("enum ") \
+				or stripped.begins_with("const ") or stripped.begins_with("var ") \
+				or stripped.begins_with("static var "):
+			p_out.append_array(pending)
+			pending.clear()
+			i = _outline_emit_declaration(p_lines, i, p_to, p_info, p_out)
+			continue
+		
+		# 其他顶层行（extends / class_name / 其他）：原样输出
+		p_out.append_array(pending)
+		pending.clear()
+		p_out.append(raw)
+		i += 1
+	
+	p_out.append_array(pending)
+
+
+# 输出一个函数条目（小函数内联源码；大函数只保留签名 + 行区间），返回下一个待扫描行索引（0-based）
+static func _outline_emit_func(p_lines: PackedStringArray, p_start: int, p_to: int, p_info: Dictionary, p_out: PackedStringArray) -> int:
+	var indent: int = _outline_indent(p_lines[p_start])
+	var sig_end: int = _outline_find_signature_end(p_lines, p_start, p_to, p_info)
+	var body_end: int = _outline_find_block_end(p_lines, sig_end + 1, p_to, indent, p_info)
+	
+	var body_lines: int = body_end - (sig_end + 1)
+	if body_lines <= OUTLINE_INLINE_BODY_MAX_LINES:
+		for j in range(p_start, body_end):
+			p_out.append(p_lines[j])
+		return body_end
+	
+	var lead: String = _outline_leading_ws(p_lines[p_start])
+	var sig: String = _outline_collapse_lines(p_lines, p_start, sig_end)
+	p_out.append(lead + sig + "  # L%d-%d (%d lines)" % [p_start + 1, body_end, body_end - p_start])
+	
+	return body_end
+
+
+# 输出一个声明条目（signal / enum / const / var），返回下一个待扫描行索引（0-based）
+static func _outline_emit_declaration(p_lines: PackedStringArray, p_start: int, p_to: int, p_info: Dictionary, p_out: PackedStringArray) -> int:
+	var stmt_end: int = _outline_find_statement_end(p_lines, p_start, p_to, p_info)
+	var line_count: int = stmt_end - p_start + 1
+	var lead: String = _outline_leading_ws(p_lines[p_start])
+	
+	if line_count == 1:
+		var single: String = p_lines[p_start]
+		if single.length() - lead.length() > OUTLINE_DECL_MAX_CHARS:
+			p_out.append(lead + single.strip_edges().substr(0, OUTLINE_DECL_MAX_CHARS) + " …")
+		else:
+			p_out.append(single)
+		return stmt_end + 1
+	
+	var collapsed: String = _outline_collapse_lines(p_lines, p_start, stmt_end)
+	if collapsed.length() > OUTLINE_DECL_MAX_CHARS:
+		collapsed = p_lines[p_start].strip_edges() + " …"
+	
+	p_out.append(lead + collapsed + "  # L%d-%d (%d lines)" % [p_start + 1, stmt_end + 1, line_count])
+	
+	return stmt_end + 1
+
+
+# 查找函数签名结束行（括号平衡且以 ":" 结尾的行，0-based）
+static func _outline_find_signature_end(p_lines: PackedStringArray, p_start: int, p_to: int, p_info: Dictionary) -> int:
+	var depths: PackedInt32Array = p_info["depths"]
+	var string_rows: PackedByteArray = p_info["string_rows"]
+	var base: int = depths[p_start - 1] if p_start > 0 else 0
+	
+	for j in range(p_start, p_to):
+		if string_rows[j] == 1:
+			continue
+		var s: String = _outline_strip_line_comment(p_lines[j]).strip_edges()
+		if s.ends_with(":") and depths[j] <= base:
+			return j
+	
+	return p_start
+
+
+# 查找声明语句结束行（括号平衡且不以续行符结尾的行，0-based）
+static func _outline_find_statement_end(p_lines: PackedStringArray, p_start: int, p_to: int, p_info: Dictionary) -> int:
+	var depths: PackedInt32Array = p_info["depths"]
+	var string_rows: PackedByteArray = p_info["string_rows"]
+	var base: int = depths[p_start - 1] if p_start > 0 else 0
+	
+	for j in range(p_start, p_to):
+		if string_rows[j] == 1:
+			continue
+		if depths[j] <= base:
+			var s: String = _outline_strip_line_comment(p_lines[j]).strip_edges()
+			if not s.ends_with("\\"):
+				return j
+	
+	return p_to - 1
+
+
+# 查找块（函数 / 内嵌 class）内容结束位置（0-based 独占索引；已裁掉块尾的空行 / 注释行）
+static func _outline_find_block_end(p_lines: PackedStringArray, p_body_start: int, p_end: int, p_indent: int, p_info: Dictionary) -> int:
+	var string_rows: PackedByteArray = p_info["string_rows"]
+	var raw_end: int = p_end
+	
+	for j in range(p_body_start, p_end):
+		if string_rows[j] == 1:
+			continue
+		var s: String = p_lines[j].strip_edges()
+		if s.is_empty() or s.begins_with("#"):
+			continue
+		if _outline_indent(p_lines[j]) <= p_indent:
+			raw_end = j
+			break
+	
+	var last: int = raw_end - 1
+	while last >= p_body_start:
+		if string_rows[last] == 1:
+			break
+		var s2: String = p_lines[last].strip_edges()
+		if s2.is_empty() or s2.begins_with("#"):
+			last -= 1
+			continue
+		break
+	
+	return last + 1
+
+
+# 取区间内第一个有效行（非空、非注释）的缩进；没有则返回 -1
+static func _outline_first_indent(p_lines: PackedStringArray, p_from: int, p_to: int, p_info: Dictionary) -> int:
+	var string_rows: PackedByteArray = p_info["string_rows"]
+	
+	for j in range(p_from, p_to):
+		if string_rows[j] == 1:
+			continue
+		var s: String = p_lines[j].strip_edges()
+		if s.is_empty() or s.begins_with("#"):
+			continue
+		return _outline_indent(p_lines[j])
+	
+	return -1
+
+
+# 将多行文本折叠成单行（去掉每行首尾空白，用空格连接）
+static func _outline_collapse_lines(p_lines: PackedStringArray, p_from: int, p_to: int) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for j in range(p_from, p_to + 1):
+		var s: String = p_lines[j].strip_edges()
+		if s.is_empty():
+			continue
+		parts.append(s)
+	
+	return " ".join(parts)
+
+
+# 行缩进量（制表符与空格均按 1 计）
+static func _outline_indent(p_line: String) -> int:
+	var count: int = 0
+	
+	for i in range(p_line.length()):
+		var c: String = p_line[i]
+		if c == " " or c == "\t":
+			count += 1
+		else:
+			break
+	
+	return count
+
+
+# 行首空白
+static func _outline_leading_ws(p_line: String) -> String:
+	var count: int = 0
+	
+	while count < p_line.length():
+		var c: String = p_line[count]
+		if c == " " or c == "\t":
+			count += 1
+		else:
+			break
+	
+	return p_line.substr(0, count)
+
+
+# 追加空行（连续空行只保留一个，且不在开头加）
+static func _outline_push_blank(p_out: PackedStringArray) -> void:
+	if p_out.is_empty():
+		return
+	if p_out[p_out.size() - 1] == "":
+		return
+	
+	p_out.append("")
+
+
+# 去除行尾注释（# 起；忽略字符串内的 #）
+static func _outline_strip_line_comment(p_line: String) -> String:
+	var quote: String = ""
+	var i: int = 0
+	var n: int = p_line.length()
+	
+	while i < n:
+		var ch: String = p_line[i]
+		if quote != "":
+			if ch == "\\" and quote.length() == 1:
+				i += 2
+				continue
+			if p_line.substr(i, quote.length()) == quote:
+				i += quote.length()
+				quote = ""
+				continue
+			i += 1
+			continue
+		if ch == "\"" or ch == "'":
+			if p_line.substr(i, 3) == ch.repeat(3):
+				quote = ch.repeat(3)
+				i += 3
+				continue
+			quote = ch
+			i += 1
+			continue
+		if ch == "#":
+			return p_line.substr(0, i)
+		i += 1
+	
+	return p_line
+
+
+# 构建 Shader 骨架文本（gdshader / glsl）：顶层声明与块签名 + 行区间，跳过块体
+# [return]: {text: String, notices: Array[String]}
+static func _build_shader_outline(p_source: String) -> Dictionary:
+	var lines: PackedStringArray = p_source.split("\n")
+	var total_lines: int = lines.size()
+	var depths: PackedInt32Array = _compute_shader_brace_depths(p_source)
+	var out: PackedStringArray = PackedStringArray()
+	var i: int = 0
+	
+	while i < total_lines:
+		var raw: String = lines[i]
+		var stripped: String = raw.strip_edges()
+		if stripped.is_empty():
+			_outline_push_blank(out)
+			i += 1
+			continue
+		if stripped.begins_with("//") or stripped.begins_with("/*") or stripped.begins_with("*"):
+			out.append(raw)
+			i += 1
+			continue
+		var depth_before: int = depths[i - 1] if i > 0 else 0
+		if depth_before > 0:
+			# 块体内部（函数 / struct 等）：跳过
+			i += 1
+			continue
+		if depths[i] > depth_before:
+			# 顶层块：只保留签名 + 行区间
+			var block_end: int = _outline_find_shader_block_end(depths, i + 1, total_lines)
+			var header: String = stripped
+			if header.length() > OUTLINE_DECL_MAX_CHARS:
+				header = header.substr(0, OUTLINE_DECL_MAX_CHARS) + " …"
+			out.append(_outline_leading_ws(raw) + header + "  # L%d-%d (%d lines)" % [i + 1, block_end, block_end - i])
+			i = block_end
+			continue
+		# 顶层声明语句（uniform / varying / const / shader_type / render_mode / #define ...）
+		out.append(raw)
+		i += 1
+	
+	var notices: Array[String] = []
+	notices.append("File has %d lines; this outline omits function and struct bodies. Read any range with read_file(path, start_line=L, line_count=N) using the `# Lx-Ly` annotations (line numbers are 1-based file lines)." % total_lines)
+	
+	return {"text": "\n".join(out), "notices": notices}
+
+
+# 查找 Shader 顶层块的结束位置（深度回到 0 的行之后，0-based 独占索引）
+static func _outline_find_shader_block_end(p_depths: PackedInt32Array, p_start: int, p_end: int) -> int:
+	var j: int = p_start
+	while j < p_end:
+		if p_depths[j] <= 0:
+			return j + 1
+		j += 1
+	
+	return p_end
+
+
+# 计算 Shader 每行结束时的花括号累计深度（忽略 //、/* */ 注释与字符串）
+static func _compute_shader_brace_depths(p_source: String) -> PackedInt32Array:
+	var line_count: int = p_source.count("\n") + 1
+	var depths: PackedInt32Array = PackedInt32Array()
+	depths.resize(line_count)
+	
+	var depth: int = 0
+	var line_idx: int = 0
+	var in_block_comment: bool = false
+	var i: int = 0
+	var total_len: int = p_source.length()
+	
+	while i < total_len:
+		var ch: String = p_source[i]
+		if ch == "\n":
+			depths[line_idx] = depth
+			line_idx += 1
+			i += 1
+			continue
+		if in_block_comment:
+			if ch == "*" and i + 1 < total_len and p_source[i + 1] == "/":
+				in_block_comment = false
+				i += 2
+				continue
+			i += 1
+			continue
+		if ch == "/" and i + 1 < total_len and p_source[i + 1] == "/":
+			i += 2
+			while i < total_len and p_source[i] != "\n":
+				i += 1
+			continue
+		if ch == "/" and i + 1 < total_len and p_source[i + 1] == "*":
+			in_block_comment = true
+			i += 2
+			continue
+		if ch == "\"" or ch == "'":
+			var quote: String = ch
+			i += 1
+			while i < total_len:
+				var c2: String = p_source[i]
+				if c2 == "\\":
+					i += 2
+					continue
+				if c2 == "\n":
+					depths[line_idx] = depth
+					line_idx += 1
+					i += 1
+					continue
+				i += 1
+				if c2 == quote:
+					break
+			continue
+		if ch == "{":
+			depth += 1
+		elif ch == "}":
+			depth -= 1
+		i += 1
+	
+	if line_idx < line_count:
+		depths[line_idx] = depth
+	
+	return depths

@@ -2,7 +2,7 @@ extends GAC_EditorTool
 
 # Launches a scene with the AI Debug Probe injected, without touching the project.
 #
-# DEPENDS ON: the AI Debug Probe module at res://debug_probe/ (game side).
+# DEPENDS ON: the Debug Probe module at res://debug_probe/ (game side).
 # host/host.gd and host/host.tscn; this tool only bakes the scene path into that host scene and
 # plays it. The scene under test keeps its file untouched, project.godot is untouched, no autoload
 # is registered, and no node needs to be placed by hand.

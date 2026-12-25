@@ -1,8 +1,8 @@
 extends GAC_BaseGithubTool
 
-## GitHub Pull Request 审查摘要工具
-##
-## 通过 GitHub API 获取单个 Pull Request 的审查摘要（审查者、状态、提交时间、意见）。
+# GitHub Pull Request 审查摘要工具
+#
+# 通过 GitHub API 获取单个 Pull Request 的审查摘要（审查者、状态、提交时间、意见）。
 
 # --- Enums / Constants ---
 

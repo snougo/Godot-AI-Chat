@@ -1,8 +1,8 @@
 extends GAC_BaseGithubTool
 
-## GitHub Pull Request 提交列表工具
-##
-## 通过 GitHub API 获取单个 Pull Request 的提交列表（短 SHA、提交标题、提交时间）。
+# GitHub Pull Request 提交列表工具
+#
+# 通过 GitHub API 获取单个 Pull Request 的提交列表（短 SHA、提交标题、提交时间）。
 
 # --- Enums / Constants ---
 

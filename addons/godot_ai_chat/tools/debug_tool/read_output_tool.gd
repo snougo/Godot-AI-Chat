@@ -8,7 +8,7 @@ const EditorConsoleReader := preload("res://addons/godot_ai_chat/src/helper/edit
 
 func _init() -> void:
 	tool_name = "read_output"
-	tool_description = "Read messages from Editor's Output Panel. NOTE: messages from push_error() and push_warning() never appear here."
+	tool_description = "Read messages from Editor Output Panel. NOTE: messages from push_error() and push_warning() never appear here."
 
 
 func get_parameters_schema() -> Dictionary:

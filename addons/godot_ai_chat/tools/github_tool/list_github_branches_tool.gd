@@ -1,10 +1,10 @@
 extends GAC_BaseGithubTool
 
-## GitHub 仓库分支列表工具
-##
-## 获取任意公开 GitHub 仓库的默认分支（default branch）与全部分支名称列表。
-## 解决 LLM 不确定主分支是 'main' 还是 'master'（或其它名称）的问题。
-## 自动分页抓取所有分支（每页 100，循环取页直到取完）。
+# GitHub 仓库分支列表工具
+#
+# 获取任意公开 GitHub 仓库的默认分支（default branch）与全部分支名称列表。
+# 解决 LLM 不确定主分支是 'main' 还是 'master'（或其它名称）的问题。
+# 自动分页抓取所有分支（每页 100，循环取页直到取完）。
 
 # --- Constants ---
 

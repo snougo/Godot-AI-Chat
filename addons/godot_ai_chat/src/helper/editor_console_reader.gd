@@ -34,10 +34,12 @@ const MAX_ERROR_DETAIL_ROWS: int = 12
 const MAX_REASON_CHARS: int = 800
 
 # 面板消息类型过滤按钮的 EditorSettings 持久化键（4.7 MessageType 顺序）：
-# 被关闭的类型会从面板文本中整体消失，不披露就会把"被阉割的面板"当成全量日志
+# 被关闭的类型会从面板文本中整体消失，不披露就会把"被阉割的面板"当成全量日志。
+# Editor Messages（4）刻意不在清单内：它只承载编辑器自身的操作提示（保存、导入等），
+# 既不是 ERROR/WARNING 行、也不属于 print / issue 任一分类，关掉只是去噪，
+# 不影响读数，因此不触发披露。
 const OUTPUT_FILTER_SETTINGS: Array = [
-	[1, "Errors"], [3, "Warnings"], [0, "Standard Messages"],
-	[4, "Editor Messages"], [2, "Rich Standard Messages"],
+	[1, "Errors"], [3, "Warnings"], [0, "Standard Messages"], [2, "Rich Standard Messages"],
 ]
 
 # reason 横幅的样板状态串：引擎在会话开始/结束时写入的界面状态文本（经 TTRC 翻译），不是错误信息。

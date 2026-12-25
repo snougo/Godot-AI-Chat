@@ -54,6 +54,7 @@ text_overrun_behavior = 1
 [node name="APIProviderOptions" type="OptionButton" parent="Panel/MarginContainer/VBoxContainer/APIProvider" unique_id=1234724774]
 layout_mode = 2
 size_flags_horizontal = 3
+flat = true
 text_overrun_behavior = 1
 
 [node name="BaseUrl" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=242663543]
@@ -135,7 +136,7 @@ text_overrun_behavior = 1
 layout_mode = 2
 size_flags_horizontal = 3
 min_value = 1.0
-value = 20.0
+value = 1.0
 alignment = 2
 
 [node name="Timeout" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=783722443]
@@ -153,7 +154,6 @@ text_overrun_behavior = 1
 layout_mode = 2
 size_flags_horizontal = 3
 max_value = 600.0
-value = 180.0
 alignment = 2
 
 [node name="Temperature" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=2122965445]
@@ -177,12 +177,11 @@ layout_mode = 2
 size_flags_horizontal = 3
 max_value = 2.0
 step = 0.1
-value = 1.0
 
 [node name="TemperatureValueLabel" type="Label" parent="Panel/MarginContainer/VBoxContainer/Temperature/HBoxContainer" unique_id=570670142]
 custom_minimum_size = Vector2(50, 0)
 layout_mode = 2
-text = "1.00"
+text = "0.00"
 horizontal_alignment = 1
 vertical_alignment = 1
 

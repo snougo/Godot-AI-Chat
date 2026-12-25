@@ -48,9 +48,19 @@ model_name = "claude-haiku-5-5"
 script = ExtResource("1_3ymue")
 model_name = "gemini-4-argon"
 
+[sub_resource type="Resource" id="Resource_c0jqh"]
+script = ExtResource("1_3ymue")
+model_name = "kimi-k3.1-pro-fast"
+metadata/_custom_type_script = "uid://v5u785i2tm5n"
+
 [sub_resource type="Resource" id="Resource_143ib"]
 script = ExtResource("1_3ymue")
 model_name = "kimi-k3.1-pro"
+
+[sub_resource type="Resource" id="Resource_4yee0"]
+script = ExtResource("1_3ymue")
+model_name = "kimi-k3.2-flash"
+metadata/_custom_type_script = "uid://v5u785i2tm5n"
 
 [sub_resource type="Resource" id="Resource_6y17e"]
 script = ExtResource("1_3ymue")
@@ -63,4 +73,4 @@ metadata/_custom_type_script = "uid://v5u785i2tm5n"
 
 [resource]
 script = ExtResource("1_q1pwk")
-entries = Array[ExtResource("1_3ymue")]([SubResource("Resource_nxiqb"), SubResource("Resource_55nqm"), SubResource("Resource_k5mj3"), SubResource("Resource_nb5fw"), SubResource("Resource_wuow4"), SubResource("Resource_aw0p1"), SubResource("Resource_0jqhl"), SubResource("Resource_4h3nd"), SubResource("Resource_h6y6f"), SubResource("Resource_eqaw8"), SubResource("Resource_tr745"), SubResource("Resource_143ib"), SubResource("Resource_6y17e"), SubResource("Resource_l51k0")])
+entries = Array[ExtResource("1_3ymue")]([SubResource("Resource_nxiqb"), SubResource("Resource_55nqm"), SubResource("Resource_k5mj3"), SubResource("Resource_nb5fw"), SubResource("Resource_wuow4"), SubResource("Resource_aw0p1"), SubResource("Resource_0jqhl"), SubResource("Resource_4h3nd"), SubResource("Resource_h6y6f"), SubResource("Resource_eqaw8"), SubResource("Resource_tr745"), SubResource("Resource_c0jqh"), SubResource("Resource_143ib"), SubResource("Resource_4yee0"), SubResource("Resource_6y17e"), SubResource("Resource_l51k0")])

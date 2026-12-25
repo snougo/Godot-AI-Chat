@@ -1,7 +1,6 @@
-@tool
 extends GAC_EditorTool
 
-## 创建新的技能文件夹结构并生成 Skill.md 文件及对应的 GAC_AiSkill 资源文件。
+# 创建新的技能文件夹结构并生成 Skill.md 文件及对应的 GAC_AiSkill 资源文件。
 
 
 # --- Built-in Functions ---

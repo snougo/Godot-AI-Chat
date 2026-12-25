@@ -1,9 +1,9 @@
 extends GAC_BaseGithubTool
 
-## GitHub Pull Request 概览工具
-##
-## 通过 GitHub API 获取单个 Pull Request 的核心信息：标题、状态、作者、分支关系、创建/更新时间、正文描述。
-## 如需更详细内容，配合使用 fetch_github_pr_files / fetch_github_pr_commits / fetch_github_pr_comments / fetch_github_pr_reviews。
+# GitHub Pull Request 概览工具
+#
+# 通过 GitHub API 获取单个 Pull Request 的核心信息：标题、状态、作者、分支关系、创建/更新时间、正文描述。
+# 如需更详细内容，配合使用 fetch_github_pr_files / fetch_github_pr_commits / fetch_github_pr_comments / fetch_github_pr_reviews。
 
 
 # --- Constants ---
