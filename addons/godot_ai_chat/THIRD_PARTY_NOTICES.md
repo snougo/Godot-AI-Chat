@@ -5,7 +5,7 @@ Each entry states its origin, the files it applies to, and the full license text
 
 | Work | License | Location in this plugin |
 |------|---------|-------------------------|
-| [Godot DOM Parser](#godot-dom-parser) | MIT | `scripts/helper/html/` |
+| [Godot DOM Parser](#godot-dom-parser) | MIT | `src/adapters/presentation/html/` |
 | [Microsoft Fluent UI System Icons](#microsoft-fluent-ui-system-icons) | MIT | `assets/icons/fluent-color--*.svg` |
 
 ---
@@ -14,7 +14,7 @@ Each entry states its origin, the files it applies to, and the full license text
 
 - **Source**: https://github.com/codeWonderland/godot-dom-parser
 - **License**: MIT
-- **Used in**: `scripts/helper/html/` (derived from `html_parser.gd`, `dom_node.gd`, `dom_document.gd`, `css_selector.gd`)
+- **Used in**: `src/adapters/presentation/html/` (derived from `html_parser.gd`, `dom_node.gd`, `dom_document.gd`, `css_selector.gd`)
 
 ```
 MIT License

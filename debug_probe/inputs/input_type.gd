@@ -12,7 +12,7 @@ extends RefCounted
 #   focus   (default true)  click the control first to focus it and place the caret. Set it to
 #                           false to type into whatever selection is already there (see "select").
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -23,6 +23,17 @@ const UiInput := preload("res://debug_probe/core/ui_input.gd")
 
 func keys() -> Array[String]:
 	return ["type"]
+
+
+func schema() -> Dictionary:
+	return {"type": {
+		"summary": "Click a text control to focus it, then type the text as real key events.",
+		"payload": {
+			"object": {"key": "string", "text": "string"},
+			"optional": {"replace": "bool", "submit": "bool", "focus": "bool"},
+		},
+		"example": {"at": 12, "type": {"key": "UIMenu.NameEdit", "text": "Arthur"}},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

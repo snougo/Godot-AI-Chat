@@ -1,22 +1,21 @@
-class_name AiDebugProbe
 extends Node
 
-## Game-side frame-stepped probe. Add this node to the scene under test (or let a host scene add
-## it) and run the game; an editor-side channel then drives it.
-##
-## Model: takes over SceneTree.paused on _ready. A step request advances exactly N frames and then
-## pauses again; the frames are physics ticks by default, or render frames when the request asks
-## for `"unit": "idle"` (for projects whose logic lives in _process). Inputs are injected as a
-## pipeline: the first frame's input goes in before the frame is let through, every later frame's
-## input is injected at the end of the frame before it.
-##
-## Running order inside one physics frame:
-##   game nodes (priority < 1000) read the input injected last frame and move
-##   this node (priority 1000) samples the end of the frame, then injects the next frame's input
-## That ordering, not signal timing, is what makes a step exactly one frame.
-##
-## Everything that knows *what* to inject or *what* to sample lives in inputs/ and observes/;
-## this file only owns the lifecycle, the routing and the pause control.
+# Game-side frame-stepped probe. The host scene (host/host.gd, started by debug_launch) puts it
+# under the tree root and starts the game; an editor-side channel then drives it.
+#
+# Model: takes over SceneTree.paused on _ready. A step request advances exactly N frames and then
+# pauses again; the frames are physics ticks by default, or render frames when the request asks
+# for `"unit": "idle"` (for projects whose logic lives in _process). Inputs are injected as a
+# pipeline: the first frame's input goes in before the frame is let through, every later frame's
+# input is injected at the end of the frame before it.
+#
+# Running order inside one physics frame:
+#   game nodes (priority < 1000) read the input injected last frame and move
+#   this node (priority 1000) samples the end of the frame, then injects the next frame's input
+# That ordering, not signal timing, is what makes a step exactly one frame.
+#
+# Everything that knows *what* to inject or *what* to sample lives in inputs/ and observes/;
+# this file only owns the lifecycle, the routing and the pause control.
 
 # --- Constants ---
 
@@ -64,14 +63,14 @@ const INPUTS: Array = [
 
 # --- @export Vars ---
 
-## Seconds without a request before pause control is handed back, counted from the moment the probe
-## takes over. 0 disables auto release. Once a step request has arrived the AI owns the pause and
-## auto release stays off: steps are seconds to minutes apart (that is model latency), so releasing
-## between them would let the game run freely and make every step start from a different state.
+# Seconds without a request before pause control is handed back, counted from the moment the probe
+# takes over. 0 disables auto release. Once a step request has arrived the AI owns the pause and
+# auto release stays off: steps are seconds to minutes apart (that is model latency), so releasing
+# between them would let the game run freely and make every step start from a different state.
 @export var auto_release_seconds: float = 3.0
 
-## Player to report: an absolute node path, or one relative to this node. Empty: the "player"
-## group first, then the first CharacterBody in the scene.
+# Player to report: an absolute node path, or one relative to this node. Empty: the "player"
+# group first, then the first CharacterBody in the scene.
 @export var player_path: NodePath = ^""
 
 # --- Private Vars ---
@@ -101,8 +100,13 @@ func _ready() -> void:
 	_context = ProbeContext.new(self, INPUTS, OBSERVERS)
 	_context.settings = {"player_path": player_path}
 	_context.error_sink = _sink
+	# Loud at startup: a capability that violates its contract (keys() / apply() / schema(), key() /
+	# collect()) is skipped and named, instead of aborting _ready before any hello could leave.
+	for problem: String in _context.contract_errors:
+		push_warning("[DebugProbe] capability contract: %s" % problem)
 	_runner = StepRunner.new(_context, MAX_FRAMES)
 	_runner.finished.connect(_on_finished)
+	get_tree().process_frame.connect(_on_process_frame)
 	_io = ProbeIo.new(CAPTURE)
 	EngineDebugger.register_message_capture(CAPTURE, _on_editor_message)
 	_take_control()
@@ -112,10 +116,11 @@ func _ready() -> void:
 func _process(p_delta: float) -> void:
 	if _runner == null:
 		return
-	# Render frames are a unit a step can count, so they are offered to the runner first; the
-	# watchdog below only fires when the frame count stops moving.
+	# Render frames are a unit a step can count, so they are offered to the runner first. The
+	# watchdog is driven by the tree's process_frame signal (_on_process_frame), not from here:
+	# a script error escaping this callback stops this node's process callbacks for the rest of
+	# the run (see _release), which is exactly the wedge the watchdog has to survive.
 	_runner.on_idle_frame(p_delta)
-	_runner.on_idle()
 	if not _taken or _had_request or auto_release_seconds <= 0.0:
 		return
 	if _context.now() - _last_request_at > auto_release_seconds:
@@ -142,6 +147,9 @@ func _exit_tree() -> void:
 		_context.events.unsubscribe_all()
 	if EngineDebugger.is_active() and EngineDebugger.has_capture(CAPTURE):
 		EngineDebugger.unregister_message_capture(CAPTURE)
+	var tree: SceneTree = get_tree()
+	if tree != null and tree.process_frame.is_connected(_on_process_frame):
+		tree.process_frame.disconnect(_on_process_frame)
 	if _sink != null:
 		OS.remove_logger(_sink)
 		_sink = null
@@ -187,13 +195,20 @@ func _on_editor_message(p_message: String, p_data: Array) -> bool:
 	_had_request = true
 	_take_control()
 	if not _runner.start(payload):
-		_io.reply(payload, false, "a step is already running")
+		_io.reply(payload, false, "a step is already running", "busy")
 		return true
 	get_tree().paused = false
 	return true
 
 
 # The runner finished, or gave up: pause again and answer.
-func _on_finished(p_payload: Dictionary, p_ok: bool, p_body: Variant) -> void:
+func _on_finished(p_payload: Dictionary, p_ok: bool, p_body: Variant, p_code: String) -> void:
 	get_tree().paused = true
-	_io.reply(p_payload, p_ok, p_body)
+	_io.reply(p_payload, p_ok, p_body, p_code)
+
+
+# The watchdog's heartbeat, on the tree's signal so an error that stops this node's own process
+# callbacks cannot silence it.
+func _on_process_frame() -> void:
+	if _runner != null:
+		_runner.on_idle()

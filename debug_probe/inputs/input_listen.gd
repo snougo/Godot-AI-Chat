@@ -10,12 +10,24 @@ extends RefCounted
 # Unlike the "probe" subscriptions, the reply says whether each signal bound right away: a path
 # that does not resolve or a misspelled signal is reported, never silently quiet.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Public Functions ---
 
 func keys() -> Array[String]:
 	return ["listen"]
+
+
+func schema() -> Dictionary:
+	var entry: Dictionary = {
+		"object": {},
+		"optional": {"path": "string", "signal": "string", "clear": "bool", "disconnect": "bool"},
+	}
+	return {"listen": {
+		"summary": "Subscribe signals for the \"events\" observer; clear drops the records, disconnect the subscriptions.",
+		"payload": {"one_of": [entry, {"array": entry}]},
+		"example": {"at": 0, "listen": [{"path": "/root/Game", "signal": "level_completed"}]},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

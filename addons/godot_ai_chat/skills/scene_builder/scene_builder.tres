@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="AiSkill" format=3 uid="uid://bc2orf1qf8p2o"]
+[gd_resource type="Resource" script_class="GAC_AiSkill" format=3 uid="uid://bhgqmaajtt8ei"]
 
-[ext_resource type="Script" uid="uid://bx2rijcjhyx38" path="res://addons/godot_ai_chat/scripts/custom_data/ai_skill.gd" id="1_c1qt1"]
+[ext_resource type="Script" uid="uid://cj724ogqf4e6y" path="res://addons/godot_ai_chat/src/custom_data/ai_skill.gd" id="1_c1qt1"]
 
 [resource]
 script = ExtResource("1_c1qt1")
@@ -8,5 +8,4 @@ skill_name = "Scene Builder"
 description = "本技能用于创建 Godot 场景。包含场景创建、节点添加/删除/移动/重命名、节点属性获取/设置、资源文件创建/编辑以及截图检查等功能。
 "
 instruction_file = "res://addons/godot_ai_chat/skills/scene_builder/Skill.md"
-tools = Array[String](["uid://dg6qbnpcuk2g3", "uid://bveh71vt8erps", "uid://clah6obs2tt0x", "uid://c35mseu23cb84", "uid://bxjcukn3ey5ef", "uid://dmag53k50t7xo", "uid://cvhi0v2o2ah02", "uid://c3ssc1cwopyos", "uid://ydovvy0q5bci", "uid://dkoemiuidfsgi", "uid://cw5xgoi1irsaw", "uid://ho4l00iitlui", "uid://c0y7yml7ecuvx", "uid://dfcph3elg47g7", "uid://oih54idxsj1r", "uid://cgmng0ah88fe4"])
-metadata/_custom_type_script = "uid://bx2rijcjhyx38"
+tools = Array[String](["uid://ujbfyiljk3xr", "uid://d326lrypl6qnf", "uid://b237hffvahso1", "uid://b5o8vrvo3s5vy", "uid://5tsd4jby5veh", "uid://cnhw8kbtmvugp", "uid://6ashpgdvdjn5", "uid://bo2jptb8dh0lf", "uid://71ehks6a2clq", "uid://d1jefsuctjaf2", "uid://b6me1x0ykbyhe", "uid://dcsoqegc033gu", "uid://bh0t1qx0q5ne0", "uid://b2ubvu5q0y2ml", "uid://blug1p36akfv2", "uid://kqfqli0c2268", "uid://8bts6eg3xpld", "uid://k4li2hjay6do", "uid://his5urx3up64", "uid://c0auvt5073vm8"])

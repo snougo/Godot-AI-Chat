@@ -1,6 +1,6 @@
-[gd_scene format=3 uid="uid://yhavhbc6hmeu"]
+[gd_scene format=3 uid="uid://brjwtw206uovn"]
 
-[ext_resource type="Script" uid="uid://dlkxbpvddb1rw" path="res://addons/godot_ai_chat/scripts/ui/settings_panel.gd" id="1_1lswa"]
+[ext_resource type="Script" uid="uid://bxkuwth8kh4uj" path="res://addons/godot_ai_chat/src/core/ui/settings_panel.gd" id="1_1lswa"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_vnbbj"]
 bg_color = Color(0.15178573, 0.15178573, 0.15178573, 1)
@@ -54,21 +54,8 @@ text_overrun_behavior = 1
 [node name="APIProviderOptions" type="OptionButton" parent="Panel/MarginContainer/VBoxContainer/APIProvider" unique_id=1234724774]
 layout_mode = 2
 size_flags_horizontal = 3
+flat = true
 text_overrun_behavior = 1
-selected = 0
-item_count = 6
-popup/item_0/text = "OpenAI-ChatCompletions"
-popup/item_0/id = 0
-popup/item_1/text = "OpenAI-Responses"
-popup/item_1/id = 1
-popup/item_2/text = "OpenCode Go"
-popup/item_2/id = 2
-popup/item_3/text = "ZhipuAI"
-popup/item_3/id = 3
-popup/item_4/text = "Google Gemini"
-popup/item_4/id = 4
-popup/item_5/text = "Anthropic-Compatible"
-popup/item_5/id = 5
 
 [node name="BaseUrl" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=242663543]
 layout_mode = 2
@@ -149,7 +136,7 @@ text_overrun_behavior = 1
 layout_mode = 2
 size_flags_horizontal = 3
 min_value = 1.0
-value = 20.0
+value = 1.0
 alignment = 2
 
 [node name="Timeout" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=783722443]
@@ -167,7 +154,6 @@ text_overrun_behavior = 1
 layout_mode = 2
 size_flags_horizontal = 3
 max_value = 600.0
-value = 180.0
 alignment = 2
 
 [node name="Temperature" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=2122965445]
@@ -191,12 +177,11 @@ layout_mode = 2
 size_flags_horizontal = 3
 max_value = 2.0
 step = 0.1
-value = 1.0
 
 [node name="TemperatureValueLabel" type="Label" parent="Panel/MarginContainer/VBoxContainer/Temperature/HBoxContainer" unique_id=570670142]
 custom_minimum_size = Vector2(50, 0)
 layout_mode = 2
-text = "1.00"
+text = "0.00"
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -224,19 +209,16 @@ text = "Debug"
 [node name="InfoCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=1307547580]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Info"
 
 [node name="WarnCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=432740919]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Warn"
 
 [node name="ErrorCheckBox" type="CheckBox" parent="Panel/MarginContainer/VBoxContainer/LogLevel/HBoxContainer" unique_id=1501342115]
 layout_mode = 2
 size_flags_horizontal = 3
-button_pressed = true
 text = "Error"
 
 [node name="SystemPromptLabel" type="Label" parent="Panel/MarginContainer/VBoxContainer" unique_id=686488560]

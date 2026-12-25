@@ -10,7 +10,7 @@ extends RefCounted
 # worth anything if the baseline survives the editor restarting the game. The step's reply carries
 # either "identical": true or a short list of differences (see core/diff.gd).
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -22,6 +22,14 @@ const MODES: Array[String] = ["record", "compare", "clear"]
 
 func keys() -> Array[String]:
 	return ["replay"]
+
+
+func schema() -> Dictionary:
+	return {"replay": {
+		"summary": "Record this step as a baseline, compare it against one, or clear one; one replay per step.",
+		"payload": {"object": {"id": "string"}, "optional": {"mode": {"enum": MODES}}},
+		"example": {"at": 0, "replay": {"id": "hp-drain", "mode": "record"}},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

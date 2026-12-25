@@ -22,14 +22,15 @@
 
 ```
 res://screenshot/runtime/latest.png     画面，宽度 <= 1280，固定文件名，覆盖写
-res://screenshot/runtime/.gdignore      代码自动创建，让 Godot 不扫描该目录
+（不要创建 `.gdignore`，见下方说明）
 ```
 
 - 没有 JSON、没有元信息。**无法从文件判断新旧**，靠流程保证：
   用 `unit: "idle"` 触发并给 2~3 帧，触发调用返回后立刻读图。
 - 目录里永远只有这一张图，不会堆积。
-- `.gdignore` 的作用：该目录若被 Godot 扫描，每次覆盖 png 都会触发一次重新导入
-  （编辑器卡顿 + `.godot/imported` 堆积）。
+- **不要创建 `.gdignore`**。`.gdignore` 会让 Godot 完全忽略该目录：FileSystem 面板看不到截图，
+  编辑器也不会导入它，截图只能用系统文件管理器打开。这是旧版本的做法，已废弃。
+- 目录会被编辑器正常扫描。每次覆盖 png 会让这一张图重新导入一次，成本可接受（只有一个文件，不会堆积）。
 
 ---
 
@@ -51,12 +52,6 @@ const DEBUG_SCREENSHOT_MAX_WIDTH: int = 1280
 func _debug_capture_screenshot() -> void:
 	if not DirAccess.dir_exists_absolute(DEBUG_SCREENSHOT_DIR):
 		DirAccess.make_dir_recursive_absolute(DEBUG_SCREENSHOT_DIR)
-	var ignore_path: String = DEBUG_SCREENSHOT_DIR + "/.gdignore"
-	if not FileAccess.file_exists(ignore_path):
-		var ignore_file: FileAccess = FileAccess.open(ignore_path, FileAccess.WRITE)
-		if ignore_file != null:
-			ignore_file.store_string("")
-			ignore_file.close()
 	# 等本帧渲染结束，否则拿到的是上一帧
 	await RenderingServer.frame_post_draw
 	var image: Image = get_viewport().get_texture().get_image()
@@ -197,7 +192,7 @@ view_image(path="res://screenshot/runtime/latest.png")
 | 一直等不到截图 | 窗口最小化 / 低处理器模式下视口可能不重绘。`await` 会一直等，此时改用数值观测 |
 | 导出构建里失效 | 游戏运行包里 `res://` 只读，`save_png` 失败并打印 warning |
 | 换场景后失效 | 代码随脚本所在的场景/节点销毁。多场景测试就每个场景各合入一次 |
-| 编辑器 FileSystem 面板里看不到 runtime 目录 | 正常，`.gdignore` 忽略了它，`view_image` 仍可读 |
+| 编辑器 FileSystem 面板里看不到 runtime 目录 | 多半是旧版代码留下了 `.gdignore`。删除 `res://screenshot/runtime/.gdignore`，切回编辑器触发一次扫描即可 |
 | 截图函数自己报错 | 用 `read_errors` 看 Error 面板，warning 带 `[DEBUG SCREENSHOT]` 前缀 |
 
 ---

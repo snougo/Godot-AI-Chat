@@ -10,7 +10,7 @@ extends RefCounted
 # Payload: {"key": "UIMenu.VolumeSlider", "value": 30}
 #          {"key": "UIMenu.QualityOption", "index": 2}
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -20,6 +20,14 @@ const UiKeys := preload("res://debug_probe/core/ui_keys.gd")
 
 func keys() -> Array[String]:
 	return ["set"]
+
+
+func schema() -> Dictionary:
+	return {"set": {
+		"summary": "Give a Range control a value, or an OptionButton an index, through the widget's own API.",
+		"payload": {"object": {"key": "string"}, "optional": {"value": "number", "index": "number"}},
+		"example": {"at": 4, "set": {"key": "UIMenu.VolumeSlider", "value": 30}},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

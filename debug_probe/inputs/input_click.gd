@@ -11,7 +11,7 @@ extends RefCounted
 # reads as a failure instead of a silent no-op. For a button the accepted button mask comes back
 # too: a right click on a button that only listens for the left one is not a bug in the probe.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -22,6 +22,19 @@ const UiInput := preload("res://debug_probe/core/ui_input.gd")
 
 func keys() -> Array[String]:
 	return ["click"]
+
+
+# A control key, an object {key, button?}, or an array of either.
+func schema() -> Dictionary:
+	var target: Dictionary = {
+		"object": {"key": "string"},
+		"optional": {"button": {"enum": ["left", "right", "middle"]}},
+	}
+	return {"click": {
+		"summary": "Click a control by its \"ui\" key through real mouse events; reports whether pressed fired.",
+		"payload": {"one_of": ["string", target, {"array": {"one_of": ["string", target]}}]},
+		"example": {"at": 9, "click": ["HUD.StartButton"]},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

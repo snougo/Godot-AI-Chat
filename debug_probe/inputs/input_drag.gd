@@ -11,7 +11,7 @@ extends RefCounted
 # The reply carries the values actually reached, so an assertion never depends on the value to
 # pixel mapping being exact.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Constants ---
 
@@ -22,6 +22,19 @@ const UiInput := preload("res://debug_probe/core/ui_input.gd")
 
 func keys() -> Array[String]:
 	return ["drag"]
+
+
+func schema() -> Dictionary:
+	# Either a Range value or viewport pixels [x, y] for both ends of the drag.
+	var travel: Dictionary = {"one_of": ["number", {"array": "number"}]}
+	return {"drag": {
+		"summary": "Press, move and release on a control: a slider thumb (or any control) dragged by the mouse.",
+		"payload": {
+			"object": {"key": "string", "from": travel, "to": travel},
+			"optional": {"steps": "number"},
+		},
+		"example": {"at": 8, "drag": {"key": "UIMenu.VolumeSlider", "from": 20, "to": 85}},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:

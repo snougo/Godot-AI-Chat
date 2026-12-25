@@ -7,6 +7,7 @@ extends EditorExportPlugin
 ## 本插件为纯编辑器辅助工具，与游戏运行无关，无需进入发行包。
 ## 由 plugin.gd（EditorPlugin）在 _enter_tree 时注册、_exit_tree 时注销。
 
+
 # --- Constants ---
 
 ## 需要从导出中排除的插件根目录

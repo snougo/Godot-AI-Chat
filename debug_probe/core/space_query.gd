@@ -19,6 +19,7 @@ extends RefCounted
 
 const Value := preload("res://debug_probe/core/value.gd")
 const SpaceScan := preload("res://debug_probe/core/space_scan.gd")
+const Space := preload("res://debug_probe/core/space.gd")
 
 const DEFAULT_LENGTH: float = 10.0
 const DEFAULT_RADIUS: float = 4.0
@@ -56,10 +57,10 @@ static func _origin(p_context, p_request: Dictionary) -> Dictionary:
 		if node == null:
 			return {"ok": false, "error": "no such node: %s" % str(p_request.from)}
 	if node is Node3D:
-		var p3: Vector3 = (node as Node3D).global_position + _vec3(p_request.get("offset", []))
+		var p3: Vector3 = (node as Node3D).global_position + Space.vec3(p_request.get("offset", []))
 		return {"ok": true, "dim": 3, "node": node, "point": p3}
 	if node is Node2D:
-		var p2: Vector2 = (node as Node2D).global_position + _vec2(p_request.get("offset", []))
+		var p2: Vector2 = (node as Node2D).global_position + Space.vec2(p_request.get("offset", []))
 		return {"ok": true, "dim": 2, "node": node, "point": p2}
 	if p_request.has("point"):
 		var raw: Variant = p_request.point
@@ -78,15 +79,15 @@ static func _ray(p_context, p_request: Dictionary, p_label: String, p_origin: Di
 	var length: float = float(p_request.get("length", DEFAULT_LENGTH))
 	var mask: int = int(p_request.get("mask", MAX_MASK))
 	var areas: bool = bool(p_request.get("areas", false))
-	var exclude: Array[RID] = _exclude(p_context, p_origin, p_request)
+	var exclude: Array[RID] = Space.exclude(p_context, p_origin.get("node", null), p_request)
 	var result: Dictionary = {"kind": "query", "as": p_label, "type": "ray", "hit": false}
 	if int(p_origin.dim) == 3:
-		var space: PhysicsDirectSpaceState3D = _space_3d(p_context)
+		var space: PhysicsDirectSpaceState3D = Space.space_3d(p_context)
 		if space == null:
 			result.error = "no 3D world in this viewport"
 			return result
 		var from3: Vector3 = p_origin.point
-		var to3: Vector3 = from3 + _direction3(p_origin, p_request).normalized() * length
+		var to3: Vector3 = from3 + Space.direction_3d(p_origin.get("node", null), p_request).normalized() * length
 		# create() leaves areas off: a ray has to answer the same way "near" and "scan" do, or a
 		# trigger is invisible to one query kind and visible to another.
 		var query3 := PhysicsRayQueryParameters3D.create(from3, to3, mask, exclude)
@@ -97,18 +98,18 @@ static func _ray(p_context, p_request: Dictionary, p_label: String, p_origin: Di
 		if hit.is_empty():
 			return result
 		result.hit = true
-		result.collider = _path_of(hit.get("collider", null))
+		result.collider = Space.path_of(hit.get("collider", null))
 		result.distance = snappedf(from3.distance_to(hit.position), 0.001)
 		result.point = Value.simplify(hit.position)
 		result.normal = Value.simplify(hit.normal)
 		return result
 
-	var space2: PhysicsDirectSpaceState2D = _space_2d(p_context)
+	var space2: PhysicsDirectSpaceState2D = Space.space_2d(p_context)
 	if space2 == null:
 		result.error = "no 2D world in this viewport"
 		return result
 	var from2: Vector2 = p_origin.point
-	var to2: Vector2 = from2 + _direction2(p_origin, p_request).normalized() * length
+	var to2: Vector2 = from2 + Space.direction_2d(p_origin.get("node", null), p_request).normalized() * length
 	var query2 := PhysicsRayQueryParameters2D.create(from2, to2, mask, exclude)
 	query2.collide_with_areas = areas
 	var hit2: Dictionary = space2.intersect_ray(query2)
@@ -117,7 +118,7 @@ static func _ray(p_context, p_request: Dictionary, p_label: String, p_origin: Di
 	if hit2.is_empty():
 		return result
 	result.hit = true
-	result.collider = _path_of(hit2.get("collider", null))
+	result.collider = Space.path_of(hit2.get("collider", null))
 	result.distance = snappedf(from2.distance_to(hit2.position), 0.001)
 	result.point = Value.simplify(hit2.position)
 	result.normal = Value.simplify(hit2.normal)
@@ -128,13 +129,13 @@ static func _near(p_context, p_request: Dictionary, p_label: String, p_origin: D
 	var radius: float = float(p_request.get("radius", DEFAULT_RADIUS))
 	var mask: int = int(p_request.get("mask", MAX_MASK))
 	var areas: bool = bool(p_request.get("areas", false))
-	var exclude: Array[RID] = _exclude(p_context, p_origin, p_request)
+	var exclude: Array[RID] = Space.exclude(p_context, p_origin.get("node", null), p_request)
 	var result: Dictionary = {"kind": "query", "as": p_label, "type": "near",
 		"radius": snappedf(radius, 0.001), "count": 0, "truncated": false, "bodies": []}
 	var bodies: Array[Dictionary] = []
 
 	if int(p_origin.dim) == 3:
-		var space: PhysicsDirectSpaceState3D = _space_3d(p_context)
+		var space: PhysicsDirectSpaceState3D = Space.space_3d(p_context)
 		if space == null:
 			result.error = "no 3D world in this viewport"
 			return result
@@ -153,7 +154,7 @@ static func _near(p_context, p_request: Dictionary, p_label: String, p_origin: D
 			bodies.append(_nearest(from3, hit.get("collider", null)))
 		result.truncated = hits.size() >= MAX_NEAR_RESULTS
 	else:
-		var space2: PhysicsDirectSpaceState2D = _space_2d(p_context)
+		var space2: PhysicsDirectSpaceState2D = Space.space_2d(p_context)
 		if space2 == null:
 			result.error = "no 2D world in this viewport"
 			return result
@@ -201,84 +202,9 @@ static func _nearest(p_from: Variant, p_collider: Variant) -> Dictionary:
 	elif collider is CollisionObject2D:
 		layer = (collider as CollisionObject2D).collision_layer
 	return {
-		"path": _path_of(collider),
+		"path": Space.path_of(collider),
 		"class": collider.get_class(),
 		"distance": distance,
 		"layer": layer,
 	}
 
-# --- Shared helpers ---
-
-static func _space_3d(p_context) -> PhysicsDirectSpaceState3D:
-	var world: World3D = p_context.viewport().find_world_3d()
-	return world.direct_space_state if world != null else null
-
-
-static func _space_2d(p_context) -> PhysicsDirectSpaceState2D:
-	var world: World2D = p_context.viewport().find_world_2d()
-	return world.direct_space_state if world != null else null
-
-
-# The body the query starts inside must not block it: exclude the origin node by default, and
-# accept extra "exclude" node paths.
-static func _exclude(p_context, p_origin: Dictionary, p_request: Dictionary) -> Array[RID]:
-	var out: Array[RID] = []
-	var node: Variant = p_origin.get("node", null)
-	if node is CollisionObject3D:
-		out.append((node as CollisionObject3D).get_rid())
-	elif node is CollisionObject2D:
-		out.append((node as CollisionObject2D).get_rid())
-	for raw: Variant in p_request.get("exclude", []):
-		var excluded: Node = p_context.tree().root.get_node_or_null(str(raw))
-		if excluded is CollisionObject3D:
-			out.append((excluded as CollisionObject3D).get_rid())
-		elif excluded is CollisionObject2D:
-			out.append((excluded as CollisionObject2D).get_rid())
-	return out
-
-
-# A missing direction means "where the origin node is looking": -Z in 3D, +X in 2D — the same
-# convention "scan" uses (core/space_scan.gd), so a query does not change meaning with its kind.
-# A point-only origin has no facing: ask for a downward probe explicitly with "direction": [0,-1,0].
-static func _direction3(p_origin: Dictionary, p_request: Dictionary) -> Vector3:
-	if p_request.has("direction"):
-		var named: Vector3 = _vec3(p_request.direction)
-		if not named.is_zero_approx():
-			return named
-	var node: Variant = p_origin.get("node", null)
-	if node is Node3D:
-		return -(node as Node3D).global_transform.basis.z
-	return Vector3(0.0, 0.0, -1.0)
-
-
-static func _direction2(p_origin: Dictionary, p_request: Dictionary) -> Vector2:
-	if p_request.has("direction"):
-		var named: Vector2 = _vec2(p_request.direction)
-		if not named.is_zero_approx():
-			return named
-	var node: Variant = p_origin.get("node", null)
-	if node is Node2D:
-		return (node as Node2D).global_transform.x
-	return Vector2(1.0, 0.0)
-
-
-static func _vec3(p_value: Variant) -> Vector3:
-	if typeof(p_value) == TYPE_ARRAY and (p_value as Array).size() >= 3:
-		var arr: Array = p_value
-		return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
-	return Vector3.ZERO
-
-
-static func _vec2(p_value: Variant) -> Vector2:
-	if typeof(p_value) == TYPE_ARRAY and (p_value as Array).size() >= 2:
-		var arr: Array = p_value
-		return Vector2(float(arr[0]), float(arr[1]))
-	return Vector2.ZERO
-
-
-static func _path_of(p_object: Object) -> String:
-	if p_object == null:
-		return "<null>"
-	if p_object is Node:
-		return str((p_object as Node).get_path())
-	return "%s#%d" % [p_object.get_class(), p_object.get_instance_id()]

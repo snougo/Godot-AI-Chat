@@ -6,7 +6,7 @@ extends RefCounted
 # Holds are tracked so cleanup() can never leave a key stuck down after a disconnect, a scene
 # change or the node leaving the tree.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Private Vars ---
 
@@ -17,6 +17,17 @@ var _held_keys: Array[int] = []
 
 func keys() -> Array[String]:
 	return ["press", "release"]
+
+
+# The payload shape, validated on the game side before apply() sees it and advertised in the hello
+# (see core/schema.gd). Both keys hold an array of action names or Godot key names.
+func schema() -> Dictionary:
+	var entry: Dictionary = {
+		"summary": "Hold an InputMap action, or a Godot key name as a real key event.",
+		"payload": {"array": "string"},
+		"example": {"at": 0, "press": ["ui_right"]},
+	}
+	return {"press": entry, "release": entry}
 
 
 # Returns null: a press has no side result to report.
@@ -77,7 +88,7 @@ func _set_hold(p_name: String, p_pressed: bool) -> void:
 		return
 	var code: int = OS.find_keycode_from_string(p_name)
 	if code == KEY_NONE:
-		push_warning("[AiDebugProbe] unknown input: %s" % p_name)
+		push_warning("[DebugProbe] unknown input: %s" % p_name)
 		return
 	var ev := InputEventKey.new()
 	ev.keycode = code as Key

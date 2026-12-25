@@ -11,12 +11,24 @@ extends RefCounted
 # the sample, so subscribing to it is only needed when its report should appear under "targets"
 # alongside the others.
 #
-# Capability contract (duck typed, no base class): keys() / apply() / cleanup().
+# Capability contract (duck typed, no base class): keys() / apply() / schema() / cleanup().
 
 # --- Public Functions ---
 
 func keys() -> Array[String]:
 	return ["contact"]
+
+
+func schema() -> Dictionary:
+	var entry: Dictionary = {
+		"object": {},
+		"optional": {"path": "string", "targets": {"array": "string"}, "clear": "bool"},
+	}
+	return {"contact": {
+		"summary": "Add nodes whose contacts the \"contacts\" observer should also report; accumulates across steps.",
+		"payload": {"one_of": [entry, {"array": entry}]},
+		"example": {"at": 0, "contact": [{"path": "/root/Game/Wall"}]},
+	}}
 
 
 func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Variant:
