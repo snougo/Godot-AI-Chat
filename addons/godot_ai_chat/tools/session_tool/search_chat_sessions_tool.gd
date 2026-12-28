@@ -26,7 +26,7 @@ const ALLOWED_ROLES: Array[String] = [
 
 func _init() -> void:
 	tool_name = "search_chat_sessions"
-	tool_description = "Searches saved chat sessions for a case-insensitive substring and returns matching messages with a short context snippet. Only message content is searched (reasoning_content and tool-call arguments are not). Scope is all sessions, or one session when 'session' is given. Use this instead of read_file on chat_sessions/*.tres."
+	tool_description = "Searches saved chat sessions for a case-insensitive substring and returns matching messages with a short context snippet. Only message content is searched (reasoning_content and tool-call arguments are not). Scope is all sessions, or one session when 'session' is given."
 
 
 # --- Public Functions ---

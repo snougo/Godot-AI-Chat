@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GAC_AiSkill" format=3 uid="uid://cu3ywc1y58bvm"]
+
+[ext_resource type="Script" uid="uid://cj724ogqf4e6y" path="res://addons/godot_ai_chat/src/custom_data/ai_skill.gd" id="1_srb7v"]
+
+[resource]
+script = ExtResource("1_srb7v")
+skill_name = "Chat History Researcher"
+description = "本技能用于翻找过往对话中的内容。
+布置任务时请告知你当前对话所属的文件名称，方便 Skill Agent 用来排除该文件。"
+instruction_file = "res://addons/godot_ai_chat/skills/chat_history_researcher/Skill.md"
+tools = Array[String](["uid://ujbfyiljk3xr", "uid://b3ilnqk2jar3v", "uid://jab0q3wafxl7", "uid://ckopbamt4kwyu"])

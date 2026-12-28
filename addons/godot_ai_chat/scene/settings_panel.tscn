@@ -118,6 +118,26 @@ context_menu_enabled = false
 clear_button_enabled = true
 secret = true
 
+[node name="JinaAPIKey" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=1786765103]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="JinaAPIKeyLabel" type="Label" parent="Panel/MarginContainer/VBoxContainer/JinaAPIKey" unique_id=1085940407]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Web content fetch (Jina Reader) needs API Key to work."
+mouse_filter = 1
+text = "Jina API Key(optional):"
+vertical_alignment = 1
+text_overrun_behavior = 1
+
+[node name="JinaAPIKeyInput" type="LineEdit" parent="Panel/MarginContainer/VBoxContainer/JinaAPIKey" unique_id=1045342611]
+layout_mode = 2
+size_flags_horizontal = 3
+context_menu_enabled = false
+clear_button_enabled = true
+secret = true
+
 [node name="MaxChatTurns" type="HBoxContainer" parent="Panel/MarginContainer/VBoxContainer" unique_id=1011201739]
 layout_mode = 2
 theme_override_constants/separation = 10

@@ -26,6 +26,7 @@ enum SaveButtonState {
 @onready var _base_url_label: Label = $Panel/MarginContainer/VBoxContainer/BaseUrl/BaseUrlLabel
 @onready var _api_key_label: Label = $Panel/MarginContainer/VBoxContainer/APIKey/APIKeyLabel
 @onready var _tavily_api_key_label: Label = $Panel/MarginContainer/VBoxContainer/TavilyAPIKey/TavilyAPIKeyLabel
+@onready var _jina_api_key_label: Label = $Panel/MarginContainer/VBoxContainer/JinaAPIKey/JinaAPIKeyLabel
 @onready var _max_chat_turns_label: Label = $Panel/MarginContainer/VBoxContainer/MaxChatTurns/MaxChatTurnsLabel
 @onready var _timeout_label: Label = $Panel/MarginContainer/VBoxContainer/Timeout/TimeoutLabel
 @onready var _temperature_label: Label = $Panel/MarginContainer/VBoxContainer/Temperature/TemperatureLabel
@@ -36,6 +37,7 @@ enum SaveButtonState {
 @onready var _base_url_input: LineEdit = $Panel/MarginContainer/VBoxContainer/BaseUrl/BaseUrlInput
 @onready var _api_key_input: LineEdit = $Panel/MarginContainer/VBoxContainer/APIKey/APIKeyInput
 @onready var _tavily_api_key_input: LineEdit = $Panel/MarginContainer/VBoxContainer/TavilyAPIKey/TavilyAPIKeyInput
+@onready var _jina_api_key_input: LineEdit = $Panel/MarginContainer/VBoxContainer/JinaAPIKey/JinaAPIKeyInput
 @onready var _max_chat_turns_value: SpinBox = $Panel/MarginContainer/VBoxContainer/MaxChatTurns/MaxChatTurnsValue
 @onready var _timeout_value: SpinBox = $Panel/MarginContainer/VBoxContainer/Timeout/TimeoutValue
 @onready var _temperature_value: HSlider = $Panel/MarginContainer/VBoxContainer/Temperature/HBoxContainer/TemperatureValue
@@ -72,6 +74,8 @@ func _ready() -> void:
 	_api_key_label.tooltip_text = "When using LM Studio or Ollama, You don't need to provide an API Key."
 	_tavily_api_key_label.text = "Tavily API Key(optional):"
 	_tavily_api_key_label.tooltip_text = "Web Search need API Key to work."
+	_jina_api_key_label.text = "Jina API Key(optional):"
+	_jina_api_key_label.tooltip_text = "Web content fetch (Jina Reader) needs API Key to work."
 	_max_chat_turns_label.text = "Max Chat Turns:"
 	_timeout_label.text = "Timeout (sec):"
 	_temperature_label.text = "Temperature:"
@@ -115,7 +119,6 @@ func _load_and_display_settings() -> void:
 	_update_ui(SaveButtonState.IDLE)
 
 
-# 将从资源文件加载的设置值填充到各个 UI 控件中
 func _populate_ui_from_resource() -> void:
 	var selected_index: int = -1
 	for i in range(_api_provider_options.item_count):
@@ -128,6 +131,7 @@ func _populate_ui_from_resource() -> void:
 	_base_url_input.text = settings_resource.api_base_url
 	_api_key_input.text = settings_resource.api_key
 	_tavily_api_key_input.text = settings_resource.tavily_api_key
+	_jina_api_key_input.text = settings_resource.jina_api_key
 	_max_chat_turns_value.value = settings_resource.max_chat_turns
 	_timeout_value.value = settings_resource.network_timeout
 	_temperature_value.value = settings_resource.temperature
@@ -156,12 +160,13 @@ func _on_save_button_pressed() -> void:
 	await get_tree().create_timer(0.2).timeout
 	
 	# 保存前从磁盘重新加载最新资源，避免用过期数据覆盖其他模块的修改（如 workspace_path）
-	settings_resource = GAC_ToolBox.get_plugin_settings()
+	settings_resource = GAC_ToolBox.reload_plugin_settings_from_disk()
 	
 	settings_resource.api_provider = _api_provider_options.get_item_text(_api_provider_options.selected)
 	settings_resource.api_base_url = _base_url_input.text
 	settings_resource.api_key = _api_key_input.text
 	settings_resource.tavily_api_key = _tavily_api_key_input.text
+	settings_resource.jina_api_key = _jina_api_key_input.text
 	settings_resource.max_chat_turns = int(_max_chat_turns_value.value)
 	settings_resource.network_timeout = int(_timeout_value.value)
 	settings_resource.temperature = _temperature_value.value

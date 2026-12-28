@@ -694,6 +694,6 @@ func _on_workspace_dir_selected(p_dir: String) -> void:
 
 
 func _on_allow_editor_script_toggled(p_toggled_on: bool) -> void:
-	var settings: GAC_PluginSettingsConfig = GAC_ToolBox.get_plugin_settings()
+	var settings: GAC_PluginSettingsConfig = GAC_ToolBox.reload_plugin_settings_from_disk()
 	settings.allow_editor_script_execution = p_toggled_on
 	ResourceSaver.save(settings, GAC_PluginPaths.SETTINGS_PATH)

@@ -2,5 +2,7 @@
 
 [ext_resource type="Script" uid="uid://cjr06esswlj8k" path="res://debug_probe/host/host.gd" id="1_kv27d"]
 
-[node name="ProbeHost" type="Node" unique_id=1788897862]
+[node name="ProbeHost" type="Node" unique_id=300523935]
 script = ExtResource("1_kv27d")
+game_scene_path = "res://temp_script/hgi_smoke.tscn"
+auto_release_seconds = 180.0

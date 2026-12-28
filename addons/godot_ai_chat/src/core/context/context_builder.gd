@@ -9,8 +9,9 @@ extends RefCounted
 # 构建 Main Agent 的上下文
 # [param p_history]: 对话历史
 # [param p_settings]: 插件设置
+# [param p_session_name]: 当前会话的存档文件名（空字符串则不注入）
 # [return]: 可直接发送给 Provider 的消息数组
-static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSettingsConfig) -> Array[GAC_ChatMessage]:
+static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSettingsConfig, p_session_name: String = "") -> Array[GAC_ChatMessage]:
 	if not p_history or not p_settings:
 		return []
 	
@@ -27,7 +28,14 @@ static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSett
 		else:
 			final_system_prompt += "\n\nYou are in the Project Root `res://`"
 	
-	# 3. 注入当前时间（本地日期，精确到天）
+	# 3. 注入当前会话存档文件名（让模型知道自己所在的对话存档是哪个）
+	if not p_session_name.is_empty():
+		final_system_prompt += "Current Chat Session: %s\n  saved at: %s\n\n" % [
+			p_session_name,
+			GAC_PluginPaths.SESSION_DIR.path_join(p_session_name),
+		]
+	
+	# 4. 注入当前时间（本地日期，精确到天）
 	var datetime_dict: Dictionary = Time.get_datetime_dict_from_system()
 	final_system_prompt += "Current Time: %04d-%02d-%02d\n\n" % [
 		datetime_dict.year,

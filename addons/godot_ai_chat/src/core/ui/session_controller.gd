@@ -145,7 +145,7 @@ func handle_workspace_change(p_new_path: String) -> void:
 	else:
 		GAC_Logger.info("Workspace change to: " + p_new_path)
 	
-	var plugin_settings_res: GAC_PluginSettingsConfig = GAC_ToolBox.get_plugin_settings()
+	var plugin_settings_res: GAC_PluginSettingsConfig = GAC_ToolBox.reload_plugin_settings_from_disk()
 	plugin_settings_res.workspace_path = p_new_path
 	
 	if ResourceSaver.save(plugin_settings_res, GAC_PluginPaths.SETTINGS_PATH) == OK:

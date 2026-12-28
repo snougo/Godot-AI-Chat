@@ -21,10 +21,7 @@ func configure(p_runtime: GAC_ToolRuntimeContext) -> void:
 
 
 func get_skill(p_name: String) -> GAC_AiSkill:
-	var resource: Variant = GAC_ToolRegistry.available_skills.get(p_name)
-	if resource is GAC_AiSkill:
-		return resource
-	return null
+	return GAC_ToolRegistry.get_skill_fresh(p_name)
 
 
 func get_skill_names() -> Array[String]:

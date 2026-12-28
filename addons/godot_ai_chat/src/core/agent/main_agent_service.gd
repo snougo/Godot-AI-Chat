@@ -21,6 +21,8 @@ const AttachmentProcessor := preload("res://addons/godot_ai_chat/src/helper/atta
 const JSONRepairHelper := preload("res://addons/godot_ai_chat/src/helper/json_repair_helper.gd")
 const ContextBuilder := preload("res://addons/godot_ai_chat/src/core/context/context_builder.gd")
 
+# 因调用不存在的工具而被抢救后，允许模型在同一轮对话循环里自我纠正的最大重试次数
+const MAX_UNKNOWN_TOOL_RETRIES: int = 1
 
 # --- Enums ---
 
@@ -50,6 +52,14 @@ var _state: AgentState = AgentState.IDLE
 # 用户中途排队等待注入的输入（保存原始文本，注入时统一做附件解析）
 var _pending_user_inputs: Array[String] = []
 
+# 上一轮请求实际发给模型的工具名集合（用于检出对话途中的工具集变动）
+var _last_sent_tool_names: PackedStringArray = PackedStringArray()
+
+# 是否已经发出过至少一轮请求。首轮只记基线，不产生「工具集变更」提示
+var _has_sent_tool_set: bool = false
+
+# 本次对话循环剩余的「未知工具重试」预算
+var _unknown_tool_retry_left: int = 0
 
 # --- Public Functions ---
 
@@ -176,6 +186,9 @@ func run_chat_cycle(p_base_history: GAC_ChatSession, p_settings: GAC_PluginSetti
 		GAC_Logger.warn("[Main Agent] Cannot start chat cycle while in state: " + _get_state_name(_state))
 		return
 	
+	# 每轮对话循环重置重试预算（整个 cycle 只允许一次自我纠正）
+	_unknown_tool_retry_left = MAX_UNKNOWN_TOOL_RETRIES
+	
 	while true:
 		if is_stopping():
 			break
@@ -191,9 +204,11 @@ func run_chat_cycle(p_base_history: GAC_ChatSession, p_settings: GAC_PluginSetti
 		
 		# 使用 ContextBuilder 组装上下文，并交给统一模型端口
 		var model_context := GAC_ModelContext.new()
-		model_context.messages = ContextBuilder.build_context(p_base_history, p_settings)
+		model_context.messages = ContextBuilder.build_context(p_base_history, p_settings, model_client.get_conversation_session_id())
 		model_context.model_name = model_client.get_current_model_name()
 		model_context.tools = tool_catalog.get_tools()
+		# 对话途中工具集发生变动时，只在「变化的那一轮」追加一条尾部提示（详见 _append_tool_set_change_note）
+		_append_tool_set_change_note(model_context)
 		model_context.temperature = p_settings.temperature
 		model_context.timeout_s = p_settings.network_timeout
 		# 显式携带 Main 会话的路由 ID：不依赖 Provider 读取全局静态值，与 Skill Agent 的请求彻底隔离
@@ -234,14 +249,22 @@ func run_chat_cycle(p_base_history: GAC_ChatSession, p_settings: GAC_PluginSetti
 		for tool in tool_catalog.get_tools():
 			if tool != null and not tool.tool_name.is_empty():
 				valid_tools[tool.tool_name] = tool
-		GAC_ToolCallSanitizer.salvage_and_clean_tool_calls(last_msg, valid_tools)
+		var had_unknown_tool: bool = GAC_ToolCallSanitizer.salvage_and_clean_tool_calls(last_msg, valid_tools)
 		
 		# 如果发生了文本抢救，强制刷新 UI，把隐藏的文字显示出来
 		if last_msg.content.length() > old_content_len:
-			chat_view.refresh_display()
+			chat_view.refresh_last_message_block()
 		
-		# 如果清洗后发现全都是幻觉/误杀文本（空了），循环自然中止
+		# 如果清洗后发现全都是幻觉/误杀文本（空了）
 		if last_msg.tool_calls.is_empty():
+			# 因「调用了本次不存在的工具」被抢救：把这一轮让给模型自我纠正一次。
+			# [为什么需要] content 里虽已追加 [SYSTEM] 提示，但若就此 break，模型这一轮
+			#   再也没有机会看到它；重试一次才真正闭环。
+			# [为什么只重试一次] 防止模型反复调用不存在的工具导致死循环。
+			if had_unknown_tool and _unknown_tool_retry_left > 0:
+				_unknown_tool_retry_left -= 1
+				continue
+			
 			# [阶段3] 同样先消化排队输入再决定是否结束
 			if _inject_pending_user_input(p_base_history) > 0:
 				continue
@@ -394,3 +417,60 @@ func _inject_pending_user_input(p_base_history: GAC_ChatSession) -> int:
 	chat_view.append_user_message(processed.final_text, processed.images)
 	
 	return count
+
+
+# 检出工具集变动；与上一轮不同时，在「本次请求的消息副本」末尾追加一条提示。
+# [为什么不改 system prompt] system prompt 在最前面，一旦变动整个前缀的 prompt 缓存全部失效；
+#   追加在末尾只让这一条参与重算，历史前缀照常命中（与 skill agent 的「工作步骤计数」同一取舍）
+# [为什么不写会话历史] 这是一次性的运行期状态提示，写进历史会永久污染对话，且下一轮就过期了
+# [param p_context]: 本次请求的模型上下文（只改 p_context.messages，不动会话历史）
+func _append_tool_set_change_note(p_context: GAC_ModelContext) -> void:
+	var current_names: PackedStringArray = _collect_tool_names(p_context.tools)
+	
+	# 首轮：只记基线。否则每开一个新对话都会凭空多出一条「变更」提示
+	if not _has_sent_tool_set:
+		_has_sent_tool_set = true
+		_last_sent_tool_names = current_names
+		return
+	
+	var added: Array[String] = []
+	var removed: Array[String] = []
+	
+	for tool_name: String in current_names:
+		if not _last_sent_tool_names.has(tool_name):
+			added.append(tool_name)
+	for tool_name: String in _last_sent_tool_names:
+		if not current_names.has(tool_name):
+			removed.append(tool_name)
+	
+	_last_sent_tool_names = current_names
+	
+	if added.is_empty() and removed.is_empty():
+		return
+	
+	var added_text: String = "none" if added.is_empty() else ", ".join(PackedStringArray(added))
+	var removed_text: String = "none" if removed.is_empty() else ", ".join(PackedStringArray(removed))
+	GAC_Logger.info("[Main Agent] Tool set changed. Added: %s | Removed: %s" % [added_text, removed_text])
+	
+	var note: String = "==== Tool Set Changed ====\n"
+	note += "Added: %s\n" % added_text
+	note += "Removed: %s\n" % removed_text
+	note += "The tool definitions attached to THIS request are authoritative: "
+	note += "a removed tool is no longer available — do not call it; an added tool can be used right away. "
+	note += "This notice is appended automatically at runtime; no reply is needed."
+	
+	var messages: Array[GAC_ChatMessage] = p_context.messages.duplicate()
+	messages.append(GAC_ChatMessage.new(GAC_ChatMessage.ROLE_USER, note))
+	p_context.messages = messages
+
+
+# 收集工具名并按字典序排序（排序后比较，避免「只是顺序变了」被误判为变更）
+# [param p_tools]: 本次请求的工具实例数组
+# [return]: 升序工具名列表
+func _collect_tool_names(p_tools: Array[GAC_AiTool]) -> PackedStringArray:
+	var names: Array[String] = []
+	for tool: GAC_AiTool in p_tools:
+		if tool != null and not tool.tool_name.is_empty():
+			names.append(tool.tool_name)
+	names.sort()
+	return PackedStringArray(names)
