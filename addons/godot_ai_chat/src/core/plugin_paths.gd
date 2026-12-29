@@ -18,13 +18,13 @@ const PLUGIN_DIR: String = "res://addons/godot_ai_chat/"
 const CONFIGS_DIR: String = PLUGIN_DIR + "configs/"
 
 ## 插件配置资源文件路径
-const SETTINGS_PATH: String = CONFIGS_DIR + "plugin_settings_config.tres"
+const SETTINGS_PATH: String = CONFIGS_DIR + "plugin_settings_config.res"
 
 ## Skill Agent 全局配置资源文件路径
-const SKILL_AGENT_CONFIG_PATH: String = CONFIGS_DIR + "skill_agent_config.tres"
+const SKILL_AGENT_CONFIG_PATH: String = CONFIGS_DIR + "skill_agent_config.res"
 
 ## 上下文压缩配置资源文件路径
-const COMPRESSION_CONFIG_PATH: String = CONFIGS_DIR + "context_compression_config.tres"
+const COMPRESSION_CONFIG_PATH: String = CONFIGS_DIR + "context_compression_config.res"
 
 ## 写入管控配置资源文件路径
 const READONLY_ZONE_CONFIG_PATH: String = CONFIGS_DIR + "readonly_zone_config.tres"
@@ -53,6 +53,9 @@ const TOOL_DIR: String = PLUGIN_DIR + "tools/"
 ## 聊天会话存档目录
 const SESSION_DIR: String = PLUGIN_DIR + "chat_sessions/"
 
+## 会话存档扩展名（二进制 .res：图片字节原样保存，体积小、加载快）
+const SESSION_EXT: String = ".res"
+
 ## 编辑器脚本回滚备份目录（位于项目根目录，持久保存）
 const BACKUP_DIR: String = "res://rollback_files/"
 
@@ -69,7 +72,7 @@ const MEMORY_STORE_PATH: String = PLUGIN_DIR + "memory_store.tres"
 const SKILLS_DIR: String = PLUGIN_DIR + "skills/"
 
 ## 技能文件夹内的 Skill Agent 配置文件固定文件名（每技能一个）
-const SKILL_CONFIG_FILE_NAME: String = "skill_agent_config.tres"
+const SKILL_CONFIG_FILE_NAME: String = "skill_agent_config.res"
 
 
 # --- Theme ---

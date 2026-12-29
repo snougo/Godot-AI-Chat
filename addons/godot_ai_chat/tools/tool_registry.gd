@@ -117,7 +117,7 @@ static func get_available_skill_names() -> Array[String]:
 
 
 ## 读取指定技能的 Skill 资源（每次读取前重扫技能目录）
-## [desc] 技能 .tres 的改动（tools / instruction_file / skill_agent_config）无需重载插件即可生效；
+## [desc] 技能 .tres 的改动（tools / instruction_file / skill_agent_config_path）无需重载插件即可生效；
 ##        技能目录只有几个文件夹，重扫成本可忽略
 ## [param p_skill_name]: 技能名称
 ## [return]: 技能资源；不存在或类型不符时返回 null
@@ -177,7 +177,7 @@ static func _load_skill_from_folder(p_folder_path: String) -> void:
 		while file_name != "":
 			if not dir.current_is_dir() and (file_name.ends_with(".tres") or file_name.ends_with(".res")):
 				# CACHE_MODE_IGNORE：直读磁盘真相，避免命中可能已过期的资源缓存，
-				# 技能 .tres 的 tools / instruction_file / skill_agent_config 改动才能立即生效
+				# 技能 .tres 的 tools / instruction_file / skill_agent_config_path 改动才能立即生效
 				var resource: Resource = ResourceLoader.load(
 					p_folder_path.path_join(file_name), "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE)
 				if resource is GAC_AiSkill:

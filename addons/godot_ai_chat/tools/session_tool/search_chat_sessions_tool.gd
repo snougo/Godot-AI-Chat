@@ -3,7 +3,7 @@ extends GAC_EditorTool
 # 在聊天会话的消息正文中搜索子串（大小写不敏感）。
 # 只搜索 message.content，不搜 reasoning_content 与 tool_calls 入参；
 # role 过滤可选，session 参数可把范围限定到单个会话。
-# 不要用 read_file 直接读会话 .tres。
+# 不要用 read_file 直接读会话存档（.res 二进制）。
 
 
 # --- Constants ---
@@ -41,7 +41,7 @@ func get_parameters_schema() -> Dictionary:
 			},
 			"session": {
 				"type": "string",
-				"description": "Optional: restrict the search to this session file name (plain file name from list_chat_sessions)."
+				"description": "Optional: restrict the search to this session file name (plain file name from list_folder)."
 			},
 			"role": {
 				"type": "string",
@@ -82,9 +82,9 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 	if not session_filter.is_empty():
 		var filter_path: String = SessionContentReader.resolve_session_path(session_filter)
 		if filter_path.is_empty():
-			return GAC_ToolResult.fail("Error: Invalid session name '%s'. Expected a plain file name from list_chat_sessions." % session_filter)
+			return GAC_ToolResult.fail("Error: Invalid session name '%s'. Expected a plain file name from list_folder." % session_filter)
 		if not FileAccess.file_exists(filter_path):
-			return GAC_ToolResult.fail("Error: Session file not found: %s. Use list_chat_sessions to see available sessions." % filter_path.get_file())
+			return GAC_ToolResult.fail("Error: Session file not found: %s. Use list_folder to see available sessions." % filter_path.get_file())
 		session_names.append(session_filter)
 	else:
 		session_names = SessionContentReader.list_session_names()
@@ -99,6 +99,9 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 			result.failed_sessions.append(session_name)
 			continue
 		SessionContentReader.search_session(session, session_name, query, role, context_chars, limit, result)
+		# 命中数已满：不再加载后面的会话（省掉剩余文件的全量解析）
+		if result.is_truncated:
+			break
 	
 	# 把实际搜索范围写进结果：让"没搜到"与"没搜到范围内"可区分，也暴露加载失败的盲区
 	var scope: String = "searched %d session(s), %d message(s)" % [result.sessions_searched, result.scanned_messages]
@@ -109,10 +112,11 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 		return GAC_ToolResult.ok('No message content matches "%s" (%s; only message content is searched — reasoning_content and tool-call arguments are not).' % [query, scope])
 	
 	var lines: PackedStringArray = PackedStringArray()
-	if result.total_matches > limit:
-		lines.append("[PARTIAL] %d of %d matches shown (limit=%d). More matches exist: raise limit or narrow the query." % [limit, result.total_matches, limit])
+	if result.is_truncated:
+		lines.append("[PARTIAL] %d match(es) shown (limit=%d) — more matches exist. Raise limit or narrow the query." % [result.lines.size(), limit])
 	else:
 		lines.append("Found %d match(es)." % result.total_matches)
+	
 	lines.append("Scope: %s." % scope)
 	lines.append("")
 	lines.append_array(result.lines)

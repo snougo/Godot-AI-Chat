@@ -632,9 +632,9 @@ func _on_save_as_markdown_button_pressed() -> void:
 	# [注意] set_file_mode 会用默认标题覆盖 title，故标题必须在 file_mode 之后设置
 	_file_dialog.title = "Select Save Directory"
 	
-	# 使用当前会话文件名（去掉.tres后缀，改为.md）
+	# 使用当前会话文件名（去掉存档后缀，改为 .md）；get_basename 对新旧后缀都适用
 	if not _current_session_name.is_empty():
-		_file_dialog.current_file = _current_session_name.replace(".tres", ".md")
+		_file_dialog.current_file = _current_session_name.get_basename() + ".md"
 	else:
 		_file_dialog.current_file = _generate_default_filename(".md")
 	

@@ -1,7 +1,7 @@
 class_name GAC_FileSessionStore
 extends GAC_SessionStore
 
-## 基于 .tres 文件的会话存储适配器。
+## 基于 .res 文件的会话存储适配器。
 ##
 ## 只负责持久化；新建、分叉、自动保存和当前会话状态由 GAC_SessionService 负责。
 

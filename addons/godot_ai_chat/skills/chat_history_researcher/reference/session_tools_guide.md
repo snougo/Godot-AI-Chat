@@ -5,7 +5,8 @@
 ## 存档位置与命名
 
 - 目录：`res://addons/godot_ai_chat/chat_sessions/`
-- 文件名：`chat_YYYY-MM-DD_HH-MM-SS.tres`（创建时刻）；压缩生成的会话带 `_compressed` 后缀，重名时追加 `_1`、`_2`
+- 文件名：`chat_YYYY-MM-DD_HH-MM-SS.res`（创建时刻）；压缩生成的会话带 `_compressed` 后缀，重名时追加 `_1`、`_2`
+- 文件格式：二进制 `.res`（图片字节原样存储，不可文本阅读；读内容请用下面三个工具）
 - 每个文件是一个 `GAC_ChatSession` 资源，核心是 `messages` 数组（元素为 `GAC_ChatMessage`）
 
 ## 消息结构（检索时需要知道的字段）
@@ -36,7 +37,7 @@
 输出样式：
 
 ```
-Session: chat_2026-12-27_14-30-36.tres | messages: 42 | turns: 5
+Session: chat_2026-12-27_14-30-36.res | messages: 42 | turns: 5
 [PREVIEW] Tool-call arguments and tool results are stripped — only tool names and tool call IDs remain. Read one tool call in full with read_chat_tool_call(session, tool_call_id).
 [PARTIAL] Showing messages #0-#4 of 42 (output budget reached). Continue: start_index=5
 
@@ -73,7 +74,7 @@ tool_calls:
 输出样式：
 
 ```
-Session: chat_2026-12-27_14-30-36.tres | tool call: write_file | id=call_abc123 | at message #1
+Session: chat_2026-12-27_14-30-36.res | tool call: write_file | id=call_abc123 | at message #1
 
 === ARGUMENTS ===
 path: res://scripts/player.gd
@@ -110,7 +111,7 @@ File written: res://scripts/player.gd (1234 bytes)
 
 ## 常见误区
 
-- 用 `read_file` 直接读 `.tres`：几千行且大部分是工具回执与二进制数据，浪费上下文；请用上面三个工具。
+- 用 `read_file` 直接读 `.res`：二进制存档，直接读会整份输出（含图片字节），浪费上下文；请用上面三个工具。
 - 把预览当精确内容：预览正文有上限，工具入参和回执被剔除；引用改动必须走 `read_chat_tool_call`。
 - 只看第一个命中就下结论：命中可能分散在多个会话，必要时多预览几份。
 - 任务说「当前对话」时：当前会话文件名由 Main Agent 的系统提示词给出，检索「以前」的内容时注意排除它。

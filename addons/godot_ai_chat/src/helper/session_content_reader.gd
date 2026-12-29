@@ -2,7 +2,7 @@ extends RefCounted
 
 # 聊天会话内容读取器
 #
-# 从 res://addons/godot_ai_chat/chat_sessions/ 下的 .tres 会话存档中提取
+# 从 res://addons/godot_ai_chat/chat_sessions/ 下的二进制 .res 会话存档中提取
 # 可直接喂给模型的文本，供 read_chat_session / read_chat_tool_call /
 # search_chat_sessions 三个工具共用。
 #
@@ -37,10 +37,13 @@ const TOOL_CALL_BUDGET_CHARS: int = 20000
 # 搜索累积状态：跨会话搜索时由调用方持有，search_session() 向其追加结果
 class SearchResult:
 	var lines: PackedStringArray = PackedStringArray()
+	# 命中总数；触发截断后不再精确（停在 limit + 1）
 	var total_matches: int = 0
 	var scanned_messages: int = 0
 	var sessions_searched: int = 0
 	var failed_sessions: Array[String] = []
+	# 是否因达到 limit 提前结束扫描（此时 total_matches 不再精确）
+	var is_truncated: bool = false
 
 
 # --- Public Functions ---
@@ -56,7 +59,7 @@ static func list_session_names() -> Array[String]:
 
 
 # 将会话名解析为存档绝对路径
-# [param p_session_name]: 会话文件名，允许省略 .tres 后缀
+# [param p_session_name]: 会话文件名，允许省略 .res 扩展名
 # [return]: 绝对路径；空串、含路径分隔符或 ".." 等非法名返回空字符串
 static func resolve_session_path(p_session_name: String) -> String:
 	var session_name: String = p_session_name.strip_edges()
@@ -64,14 +67,15 @@ static func resolve_session_path(p_session_name: String) -> String:
 		return ""
 	if session_name.contains("/") or session_name.contains("\\") or session_name.contains(".."):
 		return ""
-	if not session_name.ends_with(".tres"):
-		session_name += ".tres"
+	
+	if not session_name.ends_with(GAC_PluginPaths.SESSION_EXT):
+		session_name += GAC_PluginPaths.SESSION_EXT
 	
 	return get_session_dir().path_join(session_name)
 
 
 # 加载会话资源
-# [param p_session_name]: 会话文件名，允许省略 .tres 后缀
+# [param p_session_name]: 会话文件名，允许省略扩展名（默认 .res）
 # [return]: 会话对象；文件不存在或内容不是 GAC_ChatSession 时返回 null
 static func load_session(p_session_name: String) -> GAC_ChatSession:
 	var path: String = resolve_session_path(p_session_name)
@@ -201,16 +205,16 @@ static func count_tool_calls(p_session: GAC_ChatSession) -> int:
 
 # 在单个会话的消息正文中搜索子串（大小写不敏感），把格式化后的命中块追加到 p_result
 # 只搜索 message.content，不含 reasoning_content 与 tool_calls 入参
+# 命中数达到 p_limit 后，再确认到「还有下一条命中」即停止，不再把全语料数完
 # [param p_session]: 会话对象
 # [param p_session_name]: 会话文件名（用于命中块标注）
 # [param p_query]: 非空查询串
 # [param p_role]: 角色过滤，空字符串表示不过滤
 # [param p_context_chars]: 命中点前后保留的上下文长度
-# [param p_limit]: 全局最多追加的命中条数（超过后只累加计数）
+# [param p_limit]: 最多追加的命中条数
 # [param p_result]: 跨会话累积的搜索结果
 static func search_session(p_session: GAC_ChatSession, p_session_name: String, p_query: String, p_role: String, p_context_chars: int, p_limit: int, p_result: SearchResult) -> void:
-	var lower_query: String = p_query.to_lower()
-	var query_length: int = lower_query.length()
+	var query_length: int = p_query.length()
 	
 	p_result.sessions_searched += 1
 	
@@ -223,14 +227,17 @@ static func search_session(p_session: GAC_ChatSession, p_session_name: String, p
 		if msg.content.is_empty():
 			continue
 		
-		var lower_content: String = msg.content.to_lower()
-		var cursor: int = lower_content.find(lower_query)
+		# findn：大小写不敏感查找，位置直接对应原文，免去整串 to_lower() 拷贝
+		var cursor: int = msg.content.findn(p_query)
 		while cursor != -1:
 			p_result.total_matches += 1
 			if p_result.lines.size() < p_limit:
-				var number: int = p_result.lines.size() + 1
-				p_result.lines.append(_format_match_block(number, p_session_name, index, msg, cursor, query_length, p_context_chars))
-			cursor = lower_content.find(lower_query, cursor + query_length)
+				p_result.lines.append(_format_match_block(p_result.lines.size() + 1, p_session_name, index, msg, cursor, query_length, p_context_chars))
+			else:
+				# 已有 limit 条：只需知道「还有命中」，不必把全语料数完
+				p_result.is_truncated = true
+				return
+			cursor = msg.content.findn(p_query, cursor + query_length)
 
 
 # --- Private Functions ---

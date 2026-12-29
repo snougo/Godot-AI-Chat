@@ -22,6 +22,18 @@ extends Resource
 ## 构成此技能的工具脚本路径列表
 @export_file("*.gd") var tools: Array[String] = []
 
-## 此技能的 Skill Agent 独立配置（可选）
+## 此技能的 Skill Agent 独立配置路径（可选，指向 .res 文件）
 ## 如果为空，则使用全局 GAC_SkillAgentConfig
-@export var skill_agent_config: GAC_SkillAgentConfig
+## [为什么存路径而不内嵌资源] 配置里含 API Key，内嵌会把密钥抄进技能资源文件
+@export_file("*.res") var skill_agent_config_path: String = ""
+
+
+# --- Public Functions ---
+
+## 加载本技能的 Skill Agent 配置
+## [return]: 配置资源；路径为空或加载失败时返回 null（调用方回退到全局配置）
+func get_agent_config() -> GAC_SkillAgentConfig:
+	if skill_agent_config_path.is_empty() or not ResourceLoader.exists(skill_agent_config_path):
+		return null
+	
+	return ResourceLoader.load(skill_agent_config_path, "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE) as GAC_SkillAgentConfig

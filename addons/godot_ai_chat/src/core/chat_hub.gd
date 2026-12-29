@@ -260,7 +260,7 @@ func _on_user_send_message(p_text: String) -> void:
 	GAC_SkillAgentConfig.get_config()
 	
 	# 只有轮次达到阈值时才读取压缩配置：
-	# 未达标时完全不触碰配置，避免一个损坏的 .tres 把正常对话也卡住
+	# 未达标时完全不触碰配置，避免一个损坏的 .res 把正常对话也卡住
 	if _current_chat_window.session.get_turn_count() >= settings.max_chat_turns:
 		var compression_config: GAC_ContextCompressionConfig = GAC_ContextCompressionConfig.get_config()
 		

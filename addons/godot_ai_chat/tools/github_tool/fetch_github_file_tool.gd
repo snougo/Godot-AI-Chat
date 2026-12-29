@@ -5,13 +5,15 @@ extends GAC_BaseGithubTool
 # 从任意公开 GitHub 仓库抓取指定路径的单个文件原始内容，完整保留排版。
 # 支持按行区间抓取（start_line / line_count）：便于从超大文件（例如 Blender 的
 # bmesh_bevel.cc，约 275 KB）里定点取出若干函数，而不是整份灌进上下文。
-# 路径参数经过健壮性规范化，支持 'core/object.cpp'、'./core/object.cpp' 等写法。
+# 路径参数经过健壮性规范化，支持 'core/object/object.cpp'、'./core/object/object.cpp' 等写法。
+#
+# version 没有硬编码默认值（会随引擎版本过时）：引擎版本由插件动态注入到 Skill Agent 的
+# 系统提示词中（Godot Version），由模型据此选择对应的分支 / 标签。
 
 
 # --- Constants ---
 
 const DEFAULT_REPO: String = "godotengine/godot"
-const DEFAULT_VERSION: String = "4.7"
 
 # 单次返回的字符上限：超过即截断（防止一次抓取撑爆上下文）。
 const MAX_RESPONSE_CHARS: int = 120000
@@ -39,8 +41,7 @@ func get_parameters_schema() -> Dictionary:
 			},
 			"version": {
 				"type": "string",
-				"description": "Git tag, branch or commit hash.",
-				"default": DEFAULT_VERSION
+				"description": "Git tag, branch or commit hash. Call list_github_branches if unsure a ref exists."
 			},
 			"start_line": {
 				"type": "integer",
@@ -69,13 +70,13 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 	
 	var path := normalize_path(raw_path)
 	if path.is_empty():
-		return GAC_ToolResult.fail("Error: 'path' is required and must point to a file (e.g. 'core/object.cpp').")
+		return GAC_ToolResult.fail("Error: 'path' is required and must point to a file (e.g. 'core/object/object.cpp').")
 	if not is_valid_path(path):
 		return GAC_ToolResult.fail("Error: path contains invalid characters. Allowed: letters, digits, '.', '_', '-', '/'.")
 	
-	var version := normalize_version(str(p_args.get("version", DEFAULT_VERSION)), DEFAULT_VERSION)
+	var version := normalize_version(str(p_args.get("version", "")))
 	if version.is_empty():
-		return GAC_ToolResult.fail("Error: version contains invalid characters. Allowed: letters, digits, '.', '_', '-'.")
+		return GAC_ToolResult.fail("Error: 'version' is required: a git tag, branch or commit hash (letters, digits, '.', '_', '-' only). call list_github_branches if unsure a ref exists.")
 	
 	var start_line: int = maxi(int(p_args.get("start_line", 1)), 1)
 	var line_count: int = maxi(int(p_args.get("line_count", 0)), 0)
@@ -90,12 +91,8 @@ func _fetch_file(p_repo: String, p_path: String, p_version: String, p_start_line
 	var url_path := "/%s/%s/%s" % [p_repo, p_version, p_path]
 	var resp: Dictionary = await http_get(RAW_HOST, url_path)
 	
-	if resp.has("error"):
-		return GAC_ToolResult.fail("Error: " + str(resp.error))
-	
-	var code: int = resp.code
-	if code != 200:
-		return GAC_ToolResult.fail("Error: HTTP %d. File '%s' not found (repo: %s, version: %s)." % [code, p_path, p_repo, p_version])
+	if resp.has("error") or int(resp.get("code", 0)) != 200:
+		return GAC_ToolResult.fail(build_http_error(resp, "File '%s' (repo: %s, version: %s)" % [p_path, p_repo, p_version]))
 	
 	var body: PackedByteArray = resp.body
 	var text: String = body.get_string_from_utf8()

@@ -108,7 +108,7 @@ func save_current_session(p_session: GAC_ChatSession) -> void:
 # --- Private Functions ---
 
 # 将给定会话保存为新的会话文件（生成时间戳文件名 + 躲重名）
-# [param p_session]: 要保存的会话对象
+# [param p_session]: 会话对象
 # [param p_name_suffix]: 文件名后缀（如 "_compressed"，新建为空串）
 # [return]: 保存成功的会话对象，失败返回 null
 func _save_as_new_session(p_session: GAC_ChatSession, p_name_suffix: String) -> GAC_ChatSession:
@@ -119,11 +119,11 @@ func _save_as_new_session(p_session: GAC_ChatSession, p_name_suffix: String) -> 
 	var base: String = "chat_%d-%02d-%02d_%02d-%02d-%02d%s" % [
 		now.year, now.month, now.day, now.hour, now.minute, now.second, p_name_suffix
 	]
-	var path: String = _store.get_session_dir().path_join(base + ".tres")
+	var path: String = _store.get_session_dir().path_join(base + GAC_PluginPaths.SESSION_EXT)
 	var counter: int = 1
 	
 	while _store.session_exists(path):
-		path = _store.get_session_dir().path_join("%s_%d.tres" % [base, counter])
+		path = _store.get_session_dir().path_join("%s_%d%s" % [base, counter, GAC_PluginPaths.SESSION_EXT])
 		counter += 1
 	
 	if _store.save_session(path, p_session):

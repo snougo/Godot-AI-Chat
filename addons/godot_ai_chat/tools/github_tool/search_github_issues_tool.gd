@@ -8,6 +8,7 @@ extends GAC_BaseGithubTool
 #
 # 注意：搜索 API 未认证时限制为 10 次/分钟，调用时应尽量合并关键词、减少次数。
 
+
 # --- Enums / Constants ---
 
 const DEFAULT_REPO: String = "godotengine/godot"
@@ -24,7 +25,7 @@ const ALLOWED_ORDERS: Array[String] = ["desc", "asc"]
 
 func _init() -> void:
 	tool_name = "search_github_issues"
-	tool_description = "Searches issues AND pull requests of a GitHub repository with the GitHub search API. The query supports GitHub qualifiers (e.g. label:\"topic:gui\", in:title, created:>2026-06-01, is:issue, is:pr). Use it to look for existing or duplicate reports before filing an issue. Unauthenticated search is limited to 10 requests per minute, so prefer few, well-combined queries."
+	tool_description = "Searches issues AND pull requests of a GitHub repository with the GitHub search API. The query supports GitHub qualifiers. Unauthenticated search is limited to 10 requests per minute, so prefer few, well-combined queries."
 
 
 func get_parameters_schema() -> Dictionary:
@@ -131,11 +132,11 @@ func _search_issues(p_query: String, p_sort: String, p_order: String, p_max_resu
 	var raw_body: String = resp.body.get_string_from_utf8()
 	
 	if code == 403 or code == 429:
-		return GAC_ToolResult.fail("Error: HTTP %d - GitHub search rate limit exceeded (unauthenticated search allows 10 requests per minute). Wait before retrying. API message: %s" % [code, _extract_api_message(raw_body)])
+		return GAC_ToolResult.fail("Error: HTTP %d - GitHub search rate limit exceeded (unauthenticated search allows 10 requests per minute). Wait before retrying.%s API message: %s" % [code, describe_rate_limit(resp.get("headers", {})), _extract_api_message(raw_body)])
 	if code == 422:
 		return GAC_ToolResult.fail("Error: HTTP 422 - GitHub rejected the query. Check the qualifiers (invalid label name, malformed 'created:>' value, ...). API message: %s" % _extract_api_message(raw_body))
 	if code != 200:
-		return GAC_ToolResult.fail("Error: HTTP %d from the GitHub search API. %s" % [code, _extract_api_message(raw_body)])
+		return GAC_ToolResult.fail(build_http_error(resp, "Search results for '%s'" % p_query))
 	
 	var json: Variant = JSON.parse_string(raw_body)
 	if json == null or not (json is Dictionary):

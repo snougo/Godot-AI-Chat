@@ -87,7 +87,7 @@ func validate() -> String:
 
 ## 获取配置资源（如果不存在则自动创建一份默认配置）
 ## [desc] 与其他配置类（readonly_zone / skill_agent / main_agent_tool / model_capability）保持一致：
-##        每次调用都直接从磁盘加载，改完 .tres 立即生效，无需重启或重载插件
+##        每次调用都直接从磁盘加载，改完 .res 立即生效，无需重启或重载插件
 ## [return] 配置资源；文件存在但加载失败时返回 null（调用方按「配置错误」处理）
 static func get_config() -> GAC_ContextCompressionConfig:
 	var path: String = GAC_PluginPaths.COMPRESSION_CONFIG_PATH

@@ -5,7 +5,7 @@ extends GAC_EditorTool
 # tool call id 可直接交给 read_chat_tool_call 读取该次调用的完整内容。
 # 单次返回受输出预算（SessionContentReader.PREVIEW_BUDGET_CHARS）限制，
 # 被截断时结果写明 [PARTIAL] 与下一步的 start_index。
-# 不要用 read_file 直接读会话 .tres。
+# 不要用 read_file 直接读会话存档（.res 二进制）。
 
 
 # --- Constants ---
@@ -28,7 +28,7 @@ func get_parameters_schema() -> Dictionary:
 		"properties": {
 			"session": {
 				"type": "string",
-				"description": "Session file name in res://addons/godot_ai_chat/chat_sessions. Plain file name only; '.tres' may be omitted."
+				"description": "Session file name in res://addons/godot_ai_chat/chat_sessions. Plain file name only; '.res' may be omitted."
 			},
 			"start_index": {
 				"type": "integer",
@@ -52,7 +52,7 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 	
 	var session_path: String = SessionContentReader.resolve_session_path(session_name)
 	if session_path.is_empty():
-		return GAC_ToolResult.fail("Error: Invalid session name '%s'. Expected a plain file name such as 'chat_2026-12-24_20-09-29.tres'." % session_name)
+		return GAC_ToolResult.fail("Error: Invalid session name '%s'." % session_name)
 	if not FileAccess.file_exists(session_path):
 		return GAC_ToolResult.fail("Error: Session file not found: %s. Use list_folder on %s to see available sessions." % [session_path.get_file(), SessionContentReader.get_session_dir()])
 	
