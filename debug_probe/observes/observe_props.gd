@@ -45,7 +45,7 @@ func collect(p_context) -> Variant:
 # lives in core/sample_path.gd and also follows Object properties, so a sub-path may step through a
 # Resource or into another node.
 func _read(p_node: Node, p_name: String) -> Variant:
-	var segments: Array = p_name.split(".", false)
+	var segments: Array = Array(p_name.split(".", false))
 	if segments.is_empty():
 		return null
 	var head: String = str(segments[0])

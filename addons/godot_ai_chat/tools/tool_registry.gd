@@ -45,6 +45,9 @@ static func load_default_tools() -> void:
 static func reload_core_tools_only() -> void:
 	main_agent_tools.clear()
 	_load_core_tools()
+	# 可观测性：reload 是否真的发生、加载到几个工具，日志里一眼可见
+	# （默认日志级别看不到 DEBUG；需要常显可改成 GAC_Logger.info）
+	GAC_Logger.debug("[GAC_ToolRegistry] Core tools reloaded. Total Tools: %d" % main_agent_tools.size())
 
 
 ## 获取指定名称的工具实例
@@ -113,6 +116,21 @@ static func get_available_skill_names() -> Array[String]:
 	return names
 
 
+## 读取指定技能的 Skill 资源（每次读取前重扫技能目录）
+## [desc] 技能 .tres 的改动（tools / instruction_file / skill_agent_config_path）无需重载插件即可生效；
+##        技能目录只有几个文件夹，重扫成本可忽略
+## [param p_skill_name]: 技能名称
+## [return]: 技能资源；不存在或类型不符时返回 null
+static func get_skill_fresh(p_skill_name: String) -> GAC_AiSkill:
+	_scan_skills()
+	
+	var resource: Variant = available_skills.get(p_skill_name)
+	if resource is GAC_AiSkill:
+		return resource
+	
+	return null
+
+
 ## 将 Schema 转换为 Gemini 兼容格式
 static func convert_schema_to_gemini(p_schema: Dictionary) -> Dictionary:
 	var new_schema: Dictionary = p_schema.duplicate(true)
@@ -158,7 +176,10 @@ static func _load_skill_from_folder(p_folder_path: String) -> void:
 		
 		while file_name != "":
 			if not dir.current_is_dir() and (file_name.ends_with(".tres") or file_name.ends_with(".res")):
-				var resource: Resource = load(p_folder_path.path_join(file_name))
+				# CACHE_MODE_IGNORE：直读磁盘真相，避免命中可能已过期的资源缓存，
+				# 技能 .tres 的 tools / instruction_file / skill_agent_config_path 改动才能立即生效
+				var resource: Resource = ResourceLoader.load(
+					p_folder_path.path_join(file_name), "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE)
 				if resource is GAC_AiSkill:
 					var skill: GAC_AiSkill = resource
 					if not skill.skill_name.is_empty():
@@ -222,6 +243,9 @@ static func _load_and_register_tool(p_path: String) -> void:
 			if runtime_context != null:
 				tool.configure(runtime_context)
 			main_agent_tools[t_name] = tool
+		else:
+			# 静默丢弃会让人误以为「配置没生效」，必须留下痕迹
+			GAC_Logger.warn("[GAC_ToolRegistry] Tool script has empty tool_name, skipped (set tool_name in _init()): %s" % tool_path)
 	else:
 		GAC_Logger.error("[GAC_ToolRegistry] Script does not extend GAC_AiTool, skipped: %s" % tool_path)
 

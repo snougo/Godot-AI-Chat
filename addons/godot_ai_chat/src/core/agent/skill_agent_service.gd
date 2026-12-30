@@ -100,10 +100,11 @@ func run_task() -> String:
 	# 与 Main Agent 的 is_cancelled 一样，粘滞标志必须在入口处清空
 	_is_cancelled = false
 	
-	# 优先使用技能级配置，若无则回退到全局配置
+	# 优先使用技能级配置（按路径加载），若无则回退到全局配置
 	var skill_res: GAC_AiSkill = _get_skill()
-	if skill_res and skill_res.skill_agent_config != null:
-		_config = skill_res.skill_agent_config
+	var skill_config: GAC_SkillAgentConfig = skill_res.get_agent_config() if skill_res != null else null
+	if skill_config != null:
+		_config = skill_config
 	else:
 		_config = GAC_SkillAgentConfig.get_config()
 	

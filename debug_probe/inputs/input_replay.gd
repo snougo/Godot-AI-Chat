@@ -40,8 +40,13 @@ func apply(_p_kind: String, p_payload: Variant, p_context, p_index: int) -> Vari
 		return {"kind": "replay", "at": p_index, "error": "\"id\" is required"}
 	var mode: String = str(p_payload.get("mode", "compare"))
 	if not MODES.has(mode):
+		var supported_modes: String = ""
+		for index: int in MODES.size():
+			if index > 0:
+				supported_modes += ", "
+			supported_modes += MODES[index]
 		return {"kind": "replay", "at": p_index,
-			"error": "unknown mode '%s' (supported: %s)" % [mode, ", ".join(MODES)]}
+			"error": "unknown mode '%s' (supported: %s)" % [mode, supported_modes]}
 	# One step, one record: a second entry would silently replace the first, which is exactly the
 	# kind of quiet no-op the probe is supposed to avoid.
 	if p_context.replay_request.has("id"):

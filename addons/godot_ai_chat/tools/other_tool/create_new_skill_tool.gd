@@ -182,7 +182,7 @@ func _create_skill_resource(p_target_folder: String, p_skill_md_content: String)
 	
 	var config_path: String = p_target_folder.path_join(GAC_PluginPaths.SKILL_CONFIG_FILE_NAME)
 	if FileAccess.file_exists(config_path):
-		resource.skill_agent_config = load(config_path)
+		resource.skill_agent_config_path = config_path
 	
 	var folder_name: String = p_target_folder.get_file()
 	var resource_path: String = p_target_folder.path_join(folder_name + ".tres")

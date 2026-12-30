@@ -6,7 +6,7 @@ extends RefCounted
 
 # --- Public Functions ---
 
-# 获取存档目录中所有聊天存档（.tres 文件）的文件名列表
+# 获取存档目录中所有聊天存档（.res）的文件名列表
 # [return]: 按时间倒序排列的文件名数组
 static func get_session_list() -> Array[String]:
 	var archives: Array[String] = []
@@ -17,8 +17,10 @@ static func get_session_list() -> Array[String]:
 		var file_name: String = dir.get_next()
 		
 		while file_name != "":
-			if not dir.current_is_dir() and file_name.ends_with(".tres"):
-				archives.append(file_name)
+			if not dir.current_is_dir():
+				var is_session_file: bool = file_name.ends_with(GAC_PluginPaths.SESSION_EXT)
+				if is_session_file:
+					archives.append(file_name)
 			file_name = dir.get_next()
 	
 	archives.sort()

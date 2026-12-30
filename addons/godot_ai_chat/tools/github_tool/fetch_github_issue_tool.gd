@@ -88,15 +88,16 @@ func _fetch_issue(p_repo: String, p_issue_number: int, p_include_comments: bool,
 	var code: int = resp.code
 	var raw_body: String = resp.body.get_string_from_utf8()
 	var api_message := _extract_api_message(raw_body)
+	var limit_suffix: String = describe_rate_limit(resp.get("headers", {}))
 	
-	if code == 403 or code == 429:
-		return GAC_ToolResult.fail("Error: HTTP %d - GitHub refused the request (unauthenticated core API allows 60 requests/hour per IP; the search API has a separate 10/minute pool). Wait before retrying. API message: %s" % [code, api_message])
 	if code == 404:
 		return GAC_ToolResult.fail("Error: HTTP 404. Issue #%d not found in '%s' (wrong number, or issues are disabled for that repository). API message: %s" % [p_issue_number, p_repo, api_message])
 	if code == 410:
 		return GAC_ToolResult.fail("Error: HTTP 410. Issues are disabled for '%s'." % p_repo)
+	if code == 403 or code == 429:
+		return GAC_ToolResult.fail("Error: HTTP %d - GitHub refused the request (rate limit or access restriction, NOT a wrong path). Unauthenticated quotas are shared per IP (core: 60 requests/hour). Wait before retrying.%s API message: %s" % [code, limit_suffix, api_message])
 	if code != 200:
-		return GAC_ToolResult.fail("Error: HTTP %d. Failed to fetch issue #%d from '%s'. API message: %s" % [code, p_issue_number, p_repo, api_message])
+		return GAC_ToolResult.fail(build_http_error(resp, "Issue #%d (repo: %s)" % [p_issue_number, p_repo]))
 	
 	var json: Variant = JSON.parse_string(raw_body)
 	if json == null or not (json is Dictionary):
@@ -171,10 +172,8 @@ func _fetch_comments(p_repo: String, p_issue_number: int, p_comments_limit: int)
 	var api_path := "/repos/%s/issues/%d/comments?per_page=%d" % [p_repo, p_issue_number, p_comments_limit]
 	var resp: Dictionary = await http_get(API_HOST, api_path)
 	
-	if resp.has("error"):
-		return "\n--- Comments ---\n(unavailable: %s)\n" % str(resp.error)
-	if resp.code != 200:
-		return "\n--- Comments ---\n(unavailable: HTTP %d - %s)\n" % [resp.code, _extract_api_message(resp.body.get_string_from_utf8())]
+	if resp.has("error") or int(resp.get("code", 0)) != 200:
+		return "\n--- Comments ---\n(unavailable: %s)\n" % build_http_error(resp, "Comments of issue #%d (repo: %s)" % [p_issue_number, p_repo])
 	
 	var json: Variant = JSON.parse_string(resp.body.get_string_from_utf8())
 	if json == null or not (json is Array):

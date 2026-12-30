@@ -40,3 +40,7 @@ func detach_streaming_message() -> void:
 
 func refresh_display() -> void:
 	pass
+
+
+func refresh_last_message_block() -> void:
+	refresh_display()

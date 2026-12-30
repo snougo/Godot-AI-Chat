@@ -55,7 +55,7 @@ extends Resource
 """
 
 
-# --- Validation ---
+# --- Public Functions ---
 
 ## 校验配置是否完整、格式是否合法
 ## [return] 空字符串表示有效；否则返回问题描述
@@ -83,6 +83,23 @@ func validate() -> String:
 	if problems.is_empty():
 		return ""
 	return "Configuration problems: " + "; ".join(problems)
+
+
+## 获取配置资源（如果不存在则自动创建一份默认配置）
+## [desc] 与其他配置类（readonly_zone / skill_agent / main_agent_tool / model_capability）保持一致：
+##        每次调用都直接从磁盘加载，改完 .res 立即生效，无需重启或重载插件
+## [return] 配置资源；文件存在但加载失败时返回 null（调用方按「配置错误」处理）
+static func get_config() -> GAC_ContextCompressionConfig:
+	var path: String = GAC_PluginPaths.COMPRESSION_CONFIG_PATH
+	
+	if ResourceLoader.exists(path):
+		return ResourceLoader.load(path, "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE) as GAC_ContextCompressionConfig
+	
+	# 文件不存在：生成一份全默认配置作为模板（默认字段为空，校验会失败并弹窗提示）
+	var config := GAC_ContextCompressionConfig.new()
+	ResourceSaver.save(config, path)
+	GAC_ToolBox.update_editor_filesystem(path)
+	return config
 
 
 ## 判断 API 基地址是否指向本地/内网推理服务

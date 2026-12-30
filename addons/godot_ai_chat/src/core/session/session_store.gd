@@ -3,7 +3,7 @@ extends RefCounted
 
 ## 会话持久化端口。
 ##
-## 应用层只认识本类；具体使用 .tres、JSONL、SQLite 还是远程数据库由适配器决定。
+## 应用层只认识本类；具体使用 .res、JSONL、SQLite 还是远程数据库由适配器决定。
 
 
 # --- Public Functions ---

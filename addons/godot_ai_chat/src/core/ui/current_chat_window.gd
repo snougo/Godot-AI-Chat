@@ -274,6 +274,41 @@ func refresh_display() -> void:
 		refresh_display()
 
 
+# 仅重绘「最后一条消息」对应的 UI 块
+# [使用场景] 助手消息的正文被事后修正（如伪工具调用被抢救回 content）后刷新显示。
+# [为什么不复用 refresh_display()] 全量重绘会清空列表、然后一帧一条地重建整个列表，
+#   长对话下用户会看到消息从顶部逐条回放（观感上像"对话被重载"）；
+#   本方法只替换末尾一个块，其余块与滚动位置完全不动。
+func refresh_last_message_block() -> void:
+	if _is_loading or session == null:
+		return
+	
+	# 找到最后一条会被渲染的消息（与 refresh_display 一样跳过 SYSTEM 消息）
+	var last_msg: GAC_ChatMessage = null
+	for i: int in range(session.messages.size() - 1, -1, -1):
+		if session.messages[i].role != GAC_ChatMessage.ROLE_SYSTEM:
+			last_msg = session.messages[i]
+			break
+	if last_msg == null:
+		return
+	
+	# 没有可替换的末尾块：退回全量重绘兜底
+	if chat_list_container.get_child_count() == 0:
+		refresh_display()
+		return
+	
+	var last_block: Node = chat_list_container.get_child(chat_list_container.get_child_count() - 1)
+	chat_list_container.remove_child(last_block)
+	last_block.queue_free()
+	
+	# 末尾块若正好是流式块，引用一并作废（下次有 chunk 时由 _ensure_streaming_block 重建）
+	if last_block == _streaming_block:
+		_streaming_block = null
+	
+	_render_message(last_msg)
+	_follow_to_bottom_if_enabled()
+
+
 # 更新 Token 使用量并发出信号
 func update_token_usage(p_usage: Dictionary) -> void:
 	if not p_usage.is_empty():

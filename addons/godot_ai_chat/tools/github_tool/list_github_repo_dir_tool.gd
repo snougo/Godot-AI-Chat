@@ -5,12 +5,14 @@ extends GAC_BaseGithubTool
 # 列出任意公开 GitHub 仓库指定目录（或根目录）下的子目录与文件列表（单层），
 # 让 LLM 逐层调查仓库结构。
 # 路径参数经过健壮性规范化，支持 'core/'、'/core/'、'./core'、'a//b' 等任意写法。
+#
+# version 没有硬编码默认值（会随引擎版本过时）：引擎版本由插件动态注入到 Skill Agent 的
+# 系统提示词中（Godot Version），由模型据此选择对应的分支 / 标签。
 
 
 # --- Constants ---
 
 const DEFAULT_REPO: String = "godotengine/godot"
-const DEFAULT_VERSION: String = "4.7"
 
 
 # --- Public Functions ---
@@ -35,11 +37,10 @@ func get_parameters_schema() -> Dictionary:
 			},
 			"version": {
 				"type": "string",
-				"description": "Git tag, branch or commit hash.",
-				"default": DEFAULT_VERSION
+				"description": "Git tag, branch or commit hash. Call list_github_branches if unsure a ref exists."
 			}
 		},
-		"required": ["repo"]
+		"required": ["repo", "version"]
 	}
 
 
@@ -52,9 +53,9 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 	if not is_valid_path(path):
 		return GAC_ToolResult.fail("Error: path contains invalid characters. Allowed: letters, digits, '.', '_', '-', '/'.")
 	
-	var version := normalize_version(str(p_args.get("version", DEFAULT_VERSION)), DEFAULT_VERSION)
+	var version := normalize_version(str(p_args.get("version", "")))
 	if version.is_empty():
-		return GAC_ToolResult.fail("Error: version contains invalid characters. Allowed: letters, digits, '.', '_', '-'.")
+		return GAC_ToolResult.fail("Error: 'version' is required: a git tag, branch or commit hash (letters, digits, '.', '_', '-' only). call list_github_branches if unsure a ref exists.")
 	
 	return await _list_directory(repo, path, version)
 
@@ -63,6 +64,8 @@ func execute(p_args: Dictionary) -> GAC_ToolResult:
 
 # 通过 GitHub API 列出单层目录内容（contents API）
 func _list_directory(p_repo: String, p_path: String, p_version: String) -> GAC_ToolResult:
+	var display_path: String = p_path if not p_path.is_empty() else "(root)"
+	
 	var api_path := "/repos/%s/contents" % p_repo
 	if not p_path.is_empty():
 		api_path += "/" + p_path
@@ -70,12 +73,8 @@ func _list_directory(p_repo: String, p_path: String, p_version: String) -> GAC_T
 	api_path += "?ref=%s" % p_version
 	var resp: Dictionary = await http_get(API_HOST, api_path)
 	
-	if resp.has("error"):
-		return GAC_ToolResult.fail("Error: " + str(resp.error))
-	
-	var code: int = resp.code
-	if code != 200:
-		return GAC_ToolResult.fail("Error: HTTP %d. Directory '%s/' not found (repo: %s, version: %s)." % [code, p_path, p_repo, p_version])
+	if resp.has("error") or int(resp.get("code", 0)) != 200:
+		return GAC_ToolResult.fail(build_http_error(resp, "Directory '%s/' (repo: %s, version: %s)" % [display_path, p_repo, p_version]))
 	
 	var json: Variant = JSON.parse_string(resp.body.get_string_from_utf8())
 	if json == null or not (json is Array):
@@ -101,7 +100,6 @@ func _list_directory(p_repo: String, p_path: String, p_version: String) -> GAC_T
 	dir_names.sort()
 	file_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return str(a["name"]) < str(b["name"]))
 	
-	var display_path: String = p_path if not p_path.is_empty() else "(root)"
 	var output := "Directory: %s/ (repo: %s, version: %s)\n\n" % [display_path, p_repo, p_version]
 	
 	output += "Subdirectories (%d):\n" % dir_names.size()
@@ -111,5 +109,9 @@ func _list_directory(p_repo: String, p_path: String, p_version: String) -> GAC_T
 	output += "\nFiles (%d):\n" % file_entries.size()
 	for file_entry in file_entries:
 		output += "  %s (%d KB)\n" % [file_entry.name, file_entry.size_kb]
+	
+	# contents API 每个目录最多返回 1000 条，满额时提示可能被截断
+	if items.size() >= 1000:
+		output += "\nNote: the GitHub contents API returns at most 1,000 entries per directory; this list may be incomplete.\n"
 	
 	return GAC_ToolResult.ok(output)

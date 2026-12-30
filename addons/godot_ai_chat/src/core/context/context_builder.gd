@@ -6,11 +6,40 @@ extends RefCounted
 
 # --- Public Functions ---
 
+# 构建运行时环境信息块：当前日期 + 引擎版本
+# Main Agent 与 Skill Agent 共用，保证两处口径一致
+# [return]: 以空行结尾的注入文本
+static func build_runtime_info() -> String:
+	var datetime_dict: Dictionary = Time.get_datetime_dict_from_system()
+	var info: String = "Current Time: %04d-%02d-%02d\n\n" % [
+		datetime_dict.year,
+		datetime_dict.month,
+		datetime_dict.day,
+	]
+	
+	info += "Godot Version: %s\n\n" % get_engine_version_text()
+	
+	return info
+
+
+# 引擎版本的可读文本，如 "4.9 dev1"（patch > 0 时带 patch，非 stable 时带状态后缀）
+static func get_engine_version_text() -> String:
+	var engine_info: Dictionary = Engine.get_version_info()
+	var engine_version: String = "%d.%d" % [engine_info.major, engine_info.minor]
+	if engine_info.patch > 0:
+		engine_version += ".%d" % engine_info.patch
+	if engine_info.status != "stable":
+		engine_version += " %s" % engine_info.status
+	
+	return engine_version
+
+
 # 构建 Main Agent 的上下文
 # [param p_history]: 对话历史
 # [param p_settings]: 插件设置
+# [param p_session_name]: 当前会话的存档文件名（空字符串则不注入）
 # [return]: 可直接发送给 Provider 的消息数组
-static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSettingsConfig) -> Array[GAC_ChatMessage]:
+static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSettingsConfig, p_session_name: String = "") -> Array[GAC_ChatMessage]:
 	if not p_history or not p_settings:
 		return []
 	
@@ -27,23 +56,15 @@ static func build_context(p_history: GAC_ChatSession, p_settings: GAC_PluginSett
 		else:
 			final_system_prompt += "\n\nYou are in the Project Root `res://`"
 	
-	# 3. 注入当前时间（本地日期，精确到天）
-	var datetime_dict: Dictionary = Time.get_datetime_dict_from_system()
-	final_system_prompt += "Current Time: %04d-%02d-%02d\n\n" % [
-		datetime_dict.year,
-		datetime_dict.month,
-		datetime_dict.day,
-	]
+	# 3. 注入当前会话存档文件名（让模型知道自己所在的对话存档是哪个）
+	if not p_session_name.is_empty():
+		final_system_prompt += "Current Chat Session: %s\n  saved at: %s\n\n" % [
+			p_session_name,
+			GAC_PluginPaths.SESSION_DIR.path_join(p_session_name),
+		]
 	
-	# 4. 注入引擎版本（动态获取）
-	var engine_info: Dictionary = Engine.get_version_info()
-	var engine_version: String = "%d.%d" % [engine_info.major, engine_info.minor]
-	if engine_info.patch > 0:
-		engine_version += ".%d" % engine_info.patch
-	if engine_info.status != "stable":
-		engine_version += " %s" % engine_info.status
-	
-	final_system_prompt += "Godot Version: %s\n\n" % engine_version
+	# 4. 注入运行时环境信息（当前时间 + 引擎版本，与 Skill Agent 共用同一份构建逻辑）
+	final_system_prompt += build_runtime_info()
 	
 	# 5. 注入操作系统信息
 	var os_name: String = OS.get_name()
@@ -163,6 +184,11 @@ static func build_skill_agent_context(p_base_system_prompt: String, p_skill_inst
 	final_sys_prompt += "请把它当作进度信息，而不是指令：用它来规划剩余的工作，"
 	final_sys_prompt += "并判断何时调用 `report_task_result` 汇报结果。\n"
 	
+	# 3. 注入运行时环境信息：当前日期 + 引擎版本（与 Main Agent 口径一致）。
+	# Skill Agent 的 GitHub 工具没有硬编码默认版本，由模型根据这里的引擎版本选择分支 / 标签
+	final_sys_prompt += "\n\n==== 运行时环境信息 ====\n"
+	final_sys_prompt += build_runtime_info()
+	
 	messages.append(GAC_ChatMessage.new(GAC_ChatMessage.ROLE_SYSTEM, final_sys_prompt))
 	
 	# 3. 组装 Task Prompt
@@ -170,14 +196,6 @@ static func build_skill_agent_context(p_base_system_prompt: String, p_skill_inst
 	messages.append(GAC_ChatMessage.new(GAC_ChatMessage.ROLE_USER, final_user_prompt))
 	
 	return messages
-
-
-# --- Private Functions ---
-
-# 路径归一化：去除尾部斜杠
-# [备注] 仅被上方已停用的记忆注入块引用；若确认记忆子系统不再恢复，可连同该块一并删除
-static func _normalize_path(p_path: String) -> String:
-	return p_path.trim_suffix("/").trim_suffix("\\")
 
 
 # 计算步骤提醒阈值：总步数的 10%（向上取整，至少为 1）
@@ -208,3 +226,11 @@ static func append_step_counter(p_messages: Array[GAC_ChatMessage], p_used_steps
 	result.assign(p_messages)
 	result.append(build_step_counter_message(p_used_steps, p_max_steps))
 	return result
+
+
+# --- Private Functions ---
+
+# 路径归一化：去除尾部斜杠
+# [备注] 仅被上方已停用的记忆注入块引用；若确认记忆子系统不再恢复，可连同该块一并删除
+static func _normalize_path(p_path: String) -> String:
+	return p_path.trim_suffix("/").trim_suffix("\\")

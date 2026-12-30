@@ -51,14 +51,14 @@ static func _one(p_check: Dictionary, p_context, p_offset: int) -> Dictionary:
 		result.path = p_check.path
 	var op: String = str(p_check.get("op", "=="))
 	if not OPS.has(op):
-		result.error = "unknown op '%s' (supported: %s)" % [op, ", ".join(OPS)]
+		result.error = "unknown op '%s' (supported: %s)" % [op, _join_enum(OPS)]
 		return result
 	if op != "has" and op != "missing" and not p_check.has("value"):
 		result.error = "op '%s' needs a 'value'" % op
 		return result
 	var supported: Array[String] = p_context.observe_keys()
 	if not supported.has(sample):
-		result.error = "unknown sample '%s' (supported: %s)" % [sample, ", ".join(supported)]
+		result.error = "unknown sample '%s' (supported: %s)" % [sample, _join_enum(supported)]
 		return result
 
 	var data: Dictionary = p_context.collect([sample])
@@ -140,3 +140,14 @@ static func _equal_deep(p_actual: Variant, p_expected: Variant) -> bool:
 	if typeof(p_actual) != typeof(p_expected):
 		return false
 	return p_actual == p_expected
+
+
+# Comma-joined names without Array[String] -> PackedStringArray conversion (avoids a copy + the
+# IMPLICIT_CONVERSION_CAUSES_COPY warning).
+static func _join_enum(p_names: Array[String]) -> String:
+	var text: String = ""
+	for index: int in p_names.size():
+		if index > 0:
+			text += ", "
+		text += p_names[index]
+	return text

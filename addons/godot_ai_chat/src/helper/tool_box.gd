@@ -78,6 +78,27 @@ static func get_plugin_settings() -> GAC_PluginSettingsConfig:
 	return plugin_settings
 
 
+## 从磁盘重新读取插件设置，并把结果合并进「与编辑器共享的缓存实例」。
+## [desc] 面向「读-改-写」场景（设置面板保存、工作区变更、开关切换）。
+##        直接用 get_plugin_settings() 拿缓存实例去 save，会把磁盘上其它模块（或用户手工）
+##        改过的字段用旧值覆盖回去；本方法先读盘取真相、再灌进共享实例，
+##        既不会覆盖别人的修改，也保持 Inspector 里那份实例同步更新。
+## [return] 与编辑器共享的缓存实例（磁盘读取失败时原样返回该实例）
+static func reload_plugin_settings_from_disk() -> GAC_PluginSettingsConfig:
+	var shared: GAC_PluginSettingsConfig = get_plugin_settings()
+	
+	if not ResourceLoader.exists(GAC_PluginPaths.SETTINGS_PATH):
+		return shared
+	
+	var disk: GAC_PluginSettingsConfig = ResourceLoader.load(
+		GAC_PluginPaths.SETTINGS_PATH, "", ResourceLoader.CacheMode.CACHE_MODE_IGNORE) as GAC_PluginSettingsConfig
+	if disk == null:
+		return shared
+	
+	_copy_settings_properties(disk, shared)
+	return shared
+
+
 ## 在 Shader Editor 中查找编辑指定 shader 的 CodeEdit。
 ## 通过内容匹配定位（Shader Editor 的 CodeEdit buffer 与 shader.get_code() 实时同步），
 ## 找到后自动激活对应标签。若目标 shader 未在 Shader Editor 打开，返回 null。
@@ -253,62 +274,21 @@ static func is_valid_tool_name(p_name: String) -> bool:
 	return _tool_name_regex.search(p_name) != null
 
 
-## 清洗、过滤工具调用，并将被服务端误判的纯文本"抢救"回消息内容中
-## [param p_msg]: 待清洗的助手消息（会被原地修改）
-## [param p_valid_tools]: 可选的合法工具表；为空时使用 Main Agent 核心工具集校验
-static func salvage_and_clean_tool_calls(p_msg: GAC_ChatMessage, p_valid_tools: Dictionary = {}) -> void:
-	# 防御：确保 GAC_ToolRegistry 已初始化
-	if GAC_ToolRegistry.main_agent_tools.is_empty():
-		GAC_ToolRegistry.load_default_tools()
-	
-	var valid_calls: Array = []
-	var salvaged_text: String = ""
-	
-	for raw_call: Variant in p_msg.tool_calls:
-		if not raw_call is Dictionary:
-			continue
-		var tc: Dictionary = raw_call
-		
-		var func_dict: Dictionary = tc.get("function", {})
-		var raw_name: String = String(func_dict.get("name", ""))
-		var args: String = String(func_dict.get("arguments", ""))
-		
-		# Step 1: 检测 XML 伪标签
-		var extract_result: Dictionary = _extract_from_xml_wrapper(raw_name)
-		var clean_name: String = String(extract_result.clean_name)
-		
-		# Step 2: 判断工具合法性
-		#   Skill Agent 路径 → 使用自己的 _skill_agent_tools 字典精确校验
-		#   Main Agent 路径 → 使用核心工具集校验
-		var is_valid: bool = false
-		if not clean_name.is_empty():
-			if not p_valid_tools.is_empty():
-				is_valid = p_valid_tools.has(clean_name)
-			else:
-				is_valid = GAC_ToolRegistry.main_agent_tools.has(clean_name)
-		
-		if is_valid:
-			# 合法工具：更新清洗后的名称，补充 ID
-			func_dict["name"] = clean_name
-			if String(tc.get("id", "")).is_empty():
-				tc["id"] = "call_%d" % Time.get_ticks_msec()
-			valid_calls.append(tc)
-		else:
-			# 伪工具调用 → 抢救回 content
-			GAC_Logger.warn("[GAC_ToolBox] Salvaging pseudo tool call: \"%s\"" % raw_name)
-			if not salvaged_text.is_empty():
-				salvaged_text += "\n"
-			salvaged_text += _restore_text(raw_name, args)
-	
-	p_msg.tool_calls = valid_calls
-	
-	if not salvaged_text.is_empty():
-		if not p_msg.content.ends_with("\n") and not p_msg.content.is_empty():
-			p_msg.content += "\n"
-		p_msg.content += salvaged_text
-
-
 # --- Private Functions ---
+
+# 把一份设置资源的全部脚本属性值逐个复制到另一份（磁盘副本 → 共享缓存实例的合并）
+# 只处理 @export 脚本变量，跳过 resource_name / resource_path 等引擎内建属性
+# [param p_source]: 数据来源
+# [param p_target]: 接收写入的实例
+static func _copy_settings_properties(p_source: GAC_PluginSettingsConfig, p_target: GAC_PluginSettingsConfig) -> void:
+	for property: Dictionary in p_source.get_property_list():
+		if not (int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var property_name: String = String(property.get("name", ""))
+		if property_name.is_empty():
+			continue
+		p_target.set(property_name, p_source.get(property_name))
+
 
 # 从 raw_name 中检测并提取 XML 伪标签
 # 处理服务端懒惰解析场景：<tool_call>xxx（无闭合）、xxx</tool_call>、完整闭合等

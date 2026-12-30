@@ -31,7 +31,6 @@ const AgentState = AgentServiceScript.AgentState
 
 var _chat_controller: SessionControllerScript
 var _is_plugin_init: bool = false
-var _compression_config: GAC_ContextCompressionConfig = null
 var _tool_catalog: GAC_FileToolCatalog
 var _skill_catalog: GAC_FileSkillCatalog
 var _session_store: GAC_FileSessionStore
@@ -181,29 +180,13 @@ func _sync_token_usage_to_history(p_history: GAC_ChatSession = null) -> void:
 	target_history.set_token_usage(_chat_ui.get_token_usage_snapshot())
 
 
-func _get_compression_config() -> GAC_ContextCompressionConfig:
-	if _compression_config:
-		return _compression_config
-	
-	if ResourceLoader.exists(GAC_PluginPaths.COMPRESSION_CONFIG_PATH):
-		_compression_config = load(GAC_PluginPaths.COMPRESSION_CONFIG_PATH) as GAC_ContextCompressionConfig
-		return _compression_config
-	
-	# 文件不存在：生成一份全默认配置作为模板（默认字段为空，校验会失败并弹窗提示）
-	_compression_config = GAC_ContextCompressionConfig.new()
-	ResourceSaver.save(_compression_config, GAC_PluginPaths.COMPRESSION_CONFIG_PATH)
-	GAC_ToolBox.update_editor_filesystem(GAC_PluginPaths.COMPRESSION_CONFIG_PATH)
-	return _compression_config
-
-
 func _try_compress_context() -> Dictionary:
 	var history: GAC_ChatSession = _current_chat_window.session
-	var config: GAC_ContextCompressionConfig = _get_compression_config()
+	var config: GAC_ContextCompressionConfig = GAC_ContextCompressionConfig.get_config()
 	
 	# 配置完整性/格式校验：不通过即判定失败，不发起任何请求
 	var config_error: String = _validate_compression_config(config)
 	if not config_error.is_empty():
-		_compression_config = null
 		return {"success": false, "error": config_error, "error_kind": "config"}
 	
 	if not _agent_orchestrator.transition_to(AgentState.COMPRESSING):
@@ -214,8 +197,6 @@ func _try_compress_context() -> Dictionary:
 	
 	if not result.success:
 		GAC_Logger.error("[AIChatHub] Context compression failed: " + String(result.error))
-		# 失败后丢弃缓存：用户修正 .tres 后下一次即可生效，无需重开面板
-		_compression_config = null
 		_agent_orchestrator.transition_to(AgentState.IDLE)
 		return {
 			"success": false,
@@ -279,9 +260,9 @@ func _on_user_send_message(p_text: String) -> void:
 	GAC_SkillAgentConfig.get_config()
 	
 	# 只有轮次达到阈值时才读取压缩配置：
-	# 未达标时完全不触碰配置，避免一个损坏的 .tres 把正常对话也卡住
+	# 未达标时完全不触碰配置，避免一个损坏的 .res 把正常对话也卡住
 	if _current_chat_window.session.get_turn_count() >= settings.max_chat_turns:
-		var compression_config: GAC_ContextCompressionConfig = _get_compression_config()
+		var compression_config: GAC_ContextCompressionConfig = GAC_ContextCompressionConfig.get_config()
 		
 		# 文件存在但加载失败（脚本被改/文件损坏）：按配置错误处理，不发送消息
 		if compression_config == null:
@@ -293,7 +274,6 @@ func _on_user_send_message(p_text: String) -> void:
 			# 压缩前的配置校验：不完整则弹窗拦截，保留用户输入，不发起请求
 			var config_error: String = _validate_compression_config(compression_config)
 			if not config_error.is_empty():
-				_compression_config = null
 				_chat_ui.show_confirmation(_build_compression_failure_message(config_error, "config", true))
 				return
 			
@@ -360,7 +340,7 @@ func _on_compress_requested() -> void:
 	if not _agent_orchestrator.is_idle():
 		return
 	
-	var config: GAC_ContextCompressionConfig = _get_compression_config()
+	var config: GAC_ContextCompressionConfig = GAC_ContextCompressionConfig.get_config()
 	if config != null and not config.enabled:
 		_chat_ui.show_confirmation("Context compression is disabled. Enable it in:\n" + GAC_PluginPaths.COMPRESSION_CONFIG_PATH)
 		return

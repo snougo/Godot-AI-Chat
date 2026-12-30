@@ -75,12 +75,8 @@ func _fetch_pr_files(p_repo: String, p_pr_number: int, p_limit: int, p_max_lengt
 	var url_path := "/repos/%s/pulls/%d/files?per_page=%d" % [p_repo, p_pr_number, p_limit]
 	var resp: Dictionary = await http_get(API_HOST, url_path)
 	
-	if resp.has("error"):
-		return GAC_ToolResult.fail("Error: " + str(resp.error))
-	
-	var code: int = resp.code
-	if code != 200:
-		return GAC_ToolResult.fail("Error: HTTP %d. PR #%d files not found (repo: %s)." % [code, p_pr_number, p_repo])
+	if resp.has("error") or int(resp.get("code", 0)) != 200:
+		return GAC_ToolResult.fail(build_http_error(resp, "PR #%d files (repo: %s)" % [p_pr_number, p_repo]))
 	
 	var json: Variant = JSON.parse_string(resp.body.get_string_from_utf8())
 	if json == null:

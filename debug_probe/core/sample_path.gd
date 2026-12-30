@@ -25,7 +25,7 @@ static func segments_of(p_path: Variant) -> Array:
 		return out
 	if typeof(p_path) == TYPE_NIL:
 		return []
-	return str(p_path).split("/", false)
+	return Array(str(p_path).split("/", false))
 
 
 static func walk(p_data: Variant, p_segments: Array) -> Dictionary:

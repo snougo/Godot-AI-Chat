@@ -71,8 +71,13 @@ func start(p_payload: Dictionary) -> bool:
 	var step_unit: String = str(p_payload.get("unit", "physics"))
 	if not ProbeContext.UNITS.has(step_unit):
 		# Loud, not silent: a typo in the unit would otherwise look like a physics step.
+		var supported_units: String = ""
+		for index: int in ProbeContext.UNITS.size():
+			if index > 0:
+				supported_units += ", "
+			supported_units += ProbeContext.UNITS[index]
 		_context.results.append({"kind": "plan", "unit": step_unit, "dropped": true,
-			"error": "unknown unit '%s' (supported: %s); using physics" % [step_unit, ", ".join(ProbeContext.UNITS)]})
+			"error": "unknown unit '%s' (supported: %s); using physics" % [step_unit, supported_units]})
 		step_unit = "physics"
 	_context.frame_unit = step_unit
 	_job = {
